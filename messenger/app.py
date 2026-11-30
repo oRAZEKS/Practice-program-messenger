@@ -1,5 +1,7 @@
 """Контроллер приложения: переключение между окном входа и главным окном, открытие форм."""
 
+import logging
+
 from PySide6.QtCore import QEvent, QLibraryInfo, QLocale, QObject, QTranslator
 from PySide6.QtGui import QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -11,6 +13,9 @@ from messenger.main_window import MainWindow
 from messenger.security_windows import ReportsWindow, SecurityConsole
 from messenger.user_windows import AlertDialog, ChangePasswordDialog, ProfileDialog
 from security_module.module import SecurityModule
+
+
+log = logging.getLogger(__name__)
 
 
 class QuitShortcut(QObject):
@@ -33,6 +38,7 @@ class MessengerApp:
     def __init__(self, module: SecurityModule):
         self.module = module
         self.main: MainWindow | None = None
+        self.switching_user = False  # True, пока окна закрываются из-за выхода из системы, а не программы
         self.login_window = LoginWindow(module)
         self.login_window.logged_in.connect(self.show_main)
         # Любая форма при завершении сессии вызывает этот обработчик (см. common.guard)
@@ -42,19 +48,29 @@ class MessengerApp:
         self.login_window.show()
 
     def show_main(self) -> None:
+        try:
+            self.main = MainWindow(self.module, self)
+        except Exception:  # окно не построилось — не оставляем пользователя без окон
+            log.exception("Не удалось открыть главное окно")
+            self.module.logout("error")
+            self.login_window.show_message("Не удалось открыть главное окно. Подробности — в logs/app.log.")
+            return
         self.login_window.hide()
-        self.main = MainWindow(self.module, self)
         self.main.show()
 
     def _close_all(self) -> None:
         """Закрывает главное окно и все открытые формы (после выхода данные не должны оставаться на экране)."""
-        for w in QApplication.topLevelWidgets():
-            if w is not self.login_window and w.isVisible():
-                w.close()
-        if self.main:
-            self.main.timer.stop()
-            self.main.deleteLater()
-            self.main = None
+        self.switching_user = True
+        try:
+            for w in QApplication.topLevelWidgets():
+                if w is not self.login_window and w is not self.main and w.isVisible():
+                    w.close()
+            if self.main:
+                self.main.close()
+                self.main.deleteLater()
+                self.main = None
+        finally:
+            self.switching_user = False
 
     def logout(self) -> None:
         self.module.logout()
@@ -121,6 +137,10 @@ def run(module: SecurityModule) -> int:
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
     app.setStyleSheet(STYLE)
+    # Программа завершается явно: закрытием окна входа или главного окна (см. closeEvent).
+    # Автоматический выход «после закрытия последнего окна» отключён: при смене пользователя главное окно
+    # закрывается раньше, чем открывается окно входа, и Qt мог завершить программу.
+    app.setQuitOnLastWindowClosed(False)
     quit_shortcut = QuitShortcut(app)
     app.installEventFilter(quit_shortcut)
     controller = MessengerApp(module)

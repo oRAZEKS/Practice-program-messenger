@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -512,7 +513,16 @@ class MainWindow(QMainWindow):
             self.module.complain(message_id)
             QMessageBox.information(self, "Жалоба", "Жалоба отправлена в отдел информационной безопасности.")
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "notifier"):
+            self.notifier.relayout()
+
     def closeEvent(self, event):
+        """Закрытие главного окна пользователем (красная кнопка) завершает программу;
+        при выходе из системы окно закрывает контроллер, и программа продолжает работу с окном входа."""
         self.timer.stop()
-        self.notifier.clear()
+        self.notifier.shutdown()
+        if not self.app.switching_user:
+            QApplication.quit()
         super().closeEvent(event)

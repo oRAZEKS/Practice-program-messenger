@@ -11,7 +11,7 @@
 
 import logging
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -196,17 +196,22 @@ class Toast(QWidget):
 class Notifier(QObject):
     """Стопка уведомлений в правом нижнем углу окна + системные уведомления."""
 
+    tray: QSystemTrayIcon | None = None  # один значок на всё приложение (не пересоздаётся при смене пользователя)
+
     def __init__(self, window: QWidget):
         super().__init__(window)
         self.window = window
         self.toasts: list[Toast] = []
-        window.installEventFilter(self)  # при изменении размера окна уведомления остаются в углу
-        self.tray = None
-        if QSystemTrayIcon.isSystemTrayAvailable():
-            self.tray = QSystemTrayIcon(app_icon(), window)
-            self.tray.setToolTip("Защищённый корпоративный мессенджер")
-            self.tray.messageClicked.connect(lambda: self._bring_to_front())
-            self.tray.show()
+        if Notifier.tray is None and QSystemTrayIcon.isSystemTrayAvailable():
+            Notifier.tray = QSystemTrayIcon(app_icon(), QApplication.instance())
+            Notifier.tray.setToolTip("Защищённый корпоративный мессенджер")
+        if Notifier.tray:
+            try:
+                Notifier.tray.messageClicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            Notifier.tray.messageClicked.connect(self._bring_to_front)
+            Notifier.tray.show()
 
     def notify(self, title: str, text: str = "", kind: str = "info", on_click=None, system: bool = True) -> None:
         if len(self.toasts) >= MAX_TOASTS:
@@ -219,8 +224,8 @@ class Notifier(QObject):
         toast.appear(self._position(len(self.toasts) - 1, toast))
         if system and not self.window.isActiveWindow():
             QApplication.alert(self.window)  # Dock / панель задач: программа требует внимания
-            if self.tray:
-                self.tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, SHOW_MS)
+            if Notifier.tray:
+                Notifier.tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, SHOW_MS)
 
     def _position(self, index: int, toast: Toast) -> QPoint:
         """Координаты карточки: снизу вверх от правого нижнего угла (над строкой состояния)."""
@@ -231,6 +236,10 @@ class Notifier(QObject):
         for t in self.toasts[:index]:
             bottom -= t.height()
         return QPoint(self.window.width() - toast.width() - MARGIN, bottom - toast.height())
+
+    def relayout(self, animate: bool = False) -> None:
+        """Вызывается главным окном при изменении размера — уведомления остаются в углу."""
+        self._relayout(animate)
 
     def _relayout(self, animate: bool = True) -> None:
         for i, t in enumerate(self.toasts):
@@ -247,13 +256,18 @@ class Notifier(QObject):
         self.window.raise_()
         self.window.activateWindow()
 
-    def clear(self) -> None:
-        for t in list(self.toasts):
-            t.dismiss("окно закрыто")
-        if self.tray:
-            self.tray.hide()
-
-    def eventFilter(self, obj, event):
-        if obj is self.window and event.type() == QEvent.Type.Resize:
-            self._relayout(animate=False)
-        return False
+    def shutdown(self) -> None:
+        """Выход из системы / закрытие окна: уведомления убираются сразу, без анимации."""
+        for t in self.toasts:
+            t.closing = True
+            t.timer.stop()
+            t.slide.stop()
+            t.hide()
+            t.deleteLater()
+        self.toasts.clear()
+        if Notifier.tray:
+            try:
+                Notifier.tray.messageClicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            Notifier.tray.hide()

@@ -8,12 +8,16 @@
 """
 
 import argparse
+import faulthandler
 import logging
 import sys
 from logging.handlers import RotatingFileHandler
 
 from security_module.config import app_dir, load_config
 from security_module.crypto import Cipher, generate_key
+
+
+_crash_file = None
 
 
 def setup_logging() -> None:
@@ -23,6 +27,10 @@ def setup_logging() -> None:
     handler = RotatingFileHandler(log_dir / "app.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.basicConfig(level=logging.INFO, handlers=[handler, logging.StreamHandler(sys.stdout)])
+    # Аварийное завершение внутри Qt (без исключения Python) — стек вызовов в logs/crash.log
+    global _crash_file
+    _crash_file = open(log_dir / "crash.log", "a", encoding="utf-8")
+    faulthandler.enable(_crash_file)
 
 
 def main() -> int:

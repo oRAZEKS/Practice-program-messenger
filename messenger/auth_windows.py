@@ -2,6 +2,7 @@
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QFormLayout,
     QHBoxLayout,
@@ -65,6 +66,11 @@ class LoginWindow(QWidget):
         footer.setProperty("muted", True)
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(footer)
+
+    def closeEvent(self, event):
+        """Закрытие окна входа (красная кнопка) завершает программу."""
+        super().closeEvent(event)
+        QApplication.quit()
 
     def show_message(self, text: str) -> None:
         """Сообщение на форме входа (например, о завершении сессии по таймауту)."""
