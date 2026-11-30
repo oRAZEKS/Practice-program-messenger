@@ -159,6 +159,15 @@ def violation_cells(v: dict) -> list:
     ]
 
 
+STAGE_HINT = {
+    "new": "Нарушения, которые ещё не разобраны: инцидента нет или он только создан. "
+           "Двойной щелчок — создать инцидент; после «Взять в работу» нарушение перейдёт на вкладку «В работе».",
+    "in_work": "Нарушения, по которым инцидент в работе. Двойной щелчок — открыть инцидент; "
+               "после закрытия инцидента нарушение перейдёт на вкладку «Закрытые».",
+    "closed": "Разобранные нарушения: инцидент закрыт. Хранятся для отчётов и истории по сотруднику.",
+}
+
+
 class ViolationsPage(QWidget):
     """Форма 12.1. Нарушения: поиск по сотруднику и периоду, сводка «кто сколько нарушил», переход к инциденту.
 
@@ -166,9 +175,10 @@ class ViolationsPage(QWidget):
     load=False — данные загружаются при первом открытии вкладки, а не при входе в программу.
     """
 
-    def __init__(self, module: SecurityModule, parent=None, load: bool = True):
+    def __init__(self, module: SecurityModule, parent=None, load: bool = True, stage: str = ""):
         super().__init__(parent)
         self.module = module
+        self.stage = stage  # "" — все, new — новые, in_work — в работе, closed — закрытые
         self.who = QLineEdit(placeholderText="Сотрудник: логин или часть ФИО")
         self.start = date_edit(date.today() - timedelta(days=30))
         self.end = date_edit(date.today())
@@ -197,6 +207,7 @@ class ViolationsPage(QWidget):
         f2 = QHBoxLayout()
         for w in (self.category, self.action, self.source, self.no_incident):
             f2.addWidget(w)
+        self.no_incident.setVisible(stage in ("", "new"))  # в работе и закрытые — всегда с инцидентом
         f2.addStretch()
         f2.addWidget(apply)
         f2.addWidget(reset)
@@ -226,6 +237,11 @@ class ViolationsPage(QWidget):
         bottom.addWidget(self.total)
 
         layout = QVBoxLayout(self)
+        if stage in STAGE_HINT:
+            hint = QLabel(STAGE_HINT[stage])
+            hint.setProperty("muted", True)
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
         layout.addLayout(f1)
         layout.addLayout(f2)
         layout.addWidget(splitter, 1)
@@ -250,7 +266,7 @@ class ViolationsPage(QWidget):
         start, end = self.start.date().toPython(), self.end.date().toPython()
         rows = self.module.search_violations(
             self.who.text(), start, end, self.category.currentData(), self.action.currentData(),
-            self.source.currentData(), self.no_incident.isChecked(),
+            self.source.currentData(), self.no_incident.isChecked() and self.no_incident.isVisible(), self.stage,
         )
         fill_table(self.table, [violation_cells(v) for v in rows], [v["id"] for v in rows])
         people = self.module.violators(start, end)

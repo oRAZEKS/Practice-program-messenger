@@ -36,6 +36,7 @@ from messenger.security_windows import (
 from security_module.constants import APP_NAME, APP_VERSION, ROLE_RU
 from security_module.module import SecurityModule
 
+STAGE_TABS = {"new": "⚠ Новые", "in_work": "🔧 В работе", "closed": "✅ Закрытые"}
 DONE_RU = {"block": "заблокировано", "warn": "отправлено с предупреждением", "log": "записано в журнал"}
 POLL_MS = 3000  # период фонового обновления переписки, мс
 
@@ -226,10 +227,13 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(slot)
             quick.addWidget(btn)
         quick.addStretch()
-        self.violations_page = ViolationsPage(m, load=False)
+        # Нарушения разнесены по этапам разбора: новые → в работе → закрытые (каждое — только на одной вкладке)
+        self.violation_pages = {stage: ViolationsPage(m, load=False, stage=stage) for stage in STAGE_TABS}
+        self.violations_page = self.violation_pages["new"]
         self.audit_page = AuditPage(m, load=False)
         self.security_pages = QTabWidget()
-        self.security_pages.addTab(self.violations_page, "⚠ Нарушения")
+        for stage, page in self.violation_pages.items():
+            self.security_pages.addTab(page, STAGE_TABS[stage])
         self.security_pages.addTab(self.audit_page, "📜 Журнал аудита")
         self.security_pages.currentChanged.connect(lambda _: self.security_tab_opened())
         tab = QWidget()
@@ -240,11 +244,21 @@ class MainWindow(QMainWindow):
 
     def security_tab_opened(self):
         """Данные вкладки загружаются при её открытии; счётчик новых нарушений сбрасывается."""
-        if self.security_pages.currentWidget() is self.violations_page:
-            self.violations_page.reload()
-            self.reset_violation_counter()
-        else:
+        page = self.security_pages.currentWidget()
+        if page is self.audit_page:
             self.audit_page.reload(reset=True)
+        else:
+            page.reload()
+            if page is self.violations_page:
+                self.reset_violation_counter()
+        self.update_stage_titles()
+
+    @guard
+    def update_stage_titles(self):
+        """Названия вкладок с числом нарушений: «⚠ Новые (3)», «🔧 В работе (1)», «✅ Закрытые (5)»."""
+        counts = self.module.violation_counts(touch=False)
+        for i, stage in enumerate(STAGE_TABS):
+            self.security_pages.setTabText(i, f"{STAGE_TABS[stage]} ({counts[stage]})")
 
     def reset_violation_counter(self):
         self.new_violations = 0
@@ -402,6 +416,7 @@ class MainWindow(QMainWindow):
                 if self.tabs.currentIndex() == 1 and self.security_pages.currentWidget() is self.violations_page:
                     self.violations_page.reload()  # страница открыта — новое нарушение появляется в ней сразу
                     self.reset_violation_counter()
+                self.update_stage_titles()
             if len(fresh) == 1:
                 cells = violation_cells(v)
                 self.notifier.notify(

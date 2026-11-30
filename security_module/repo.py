@@ -452,8 +452,13 @@ class Repo:
         return self.db.fetch(self.VIOLATION_SQL + " WHERE v.id > $1 ORDER BY v.id DESC LIMIT $2", since_id, limit)
 
     def search_violations(self, who: str | None, start, end, category: str | None, action: str | None,
-                          source: str | None, without_incident: bool, limit: int = 1000) -> list[dict]:
-        """Нарушения с фильтрами: сотрудник (логин или часть ФИО), период, категория, действие, источник."""
+                          source: str | None, without_incident: bool, stage: str | None = None,
+                          limit: int = 1000) -> list[dict]:
+        """Нарушения с фильтрами: сотрудник (логин или часть ФИО), период, категория, действие, источник.
+
+        stage — этап разбора: new — не разобраны (инцидента нет или он новый), in_work — инцидент в работе,
+        closed — инцидент закрыт, None — все.
+        """
         return self.db.fetch(
             self.VIOLATION_SQL + """
                WHERE ($1::text IS NULL OR u.login ILIKE $1 OR u.full_name ILIKE '%' || $1 || '%')
@@ -462,9 +467,18 @@ class Repo:
                  AND ($5::text IS NULL OR v.action_taken = $5)
                  AND ($6::text IS NULL OR v.source = $6)
                  AND (NOT $7::boolean OR i.id IS NULL)
+                 AND ($9::text IS NULL OR ($9 = 'new' AND (i.id IS NULL OR i.status = 'new')) OR i.status = $9)
                ORDER BY v.id DESC LIMIT $8""",
-            who, start, end, category, action, source, without_incident, limit,
+            who, start, end, category, action, source, without_incident, limit, stage,
         )
+
+    def violation_counts(self) -> dict:
+        """Сколько нарушений на каждом этапе разбора (для названий вкладок)."""
+        return self.db.fetchrow(
+            """SELECT count(*) FILTER (WHERE i.id IS NULL OR i.status = 'new') AS new,
+                      count(*) FILTER (WHERE i.status = 'in_work') AS in_work,
+                      count(*) FILTER (WHERE i.status = 'closed') AS closed
+               FROM dlp_violations v LEFT JOIN incidents i ON i.violation_id = v.id""")
 
     def violators(self, start, end) -> list[dict]:
         """Сводка по сотрудникам за период: сколько нарушений, сколько заблокировано, когда последнее."""

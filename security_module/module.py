@@ -490,17 +490,26 @@ class SecurityModule:
 
     def search_violations(self, who: str = "", start: date | None = None, end: date | None = None,
                           category: str = "", action: str = "", source: str = "",
-                          without_incident: bool = False) -> list[dict]:
-        """Страница «Нарушения»: поиск с фильтрами для разбора, кто и что нарушил."""
+                          without_incident: bool = False, stage: str = "") -> list[dict]:
+        """Страница «Нарушения»: поиск с фильтрами для разбора, кто и что нарушил.
+
+        stage: "" — все, new — новые (не разобраны), in_work — в работе, closed — закрытые.
+        """
         user = self.require("audit.view")
+        if stage not in ("", "new", "in_work", "closed"):
+            raise ValidationError("Неизвестный этап разбора нарушения")
         end = end or date.today()
         start = start or end - timedelta(days=30)
         if start > end:
             raise ValidationError("Начало периода позже окончания")
         rows = self.repo.search_violations(who.strip() or None, start, end, category or None, action or None,
-                                           source or None, without_incident)
+                                           source or None, without_incident, stage or None)
         self.repo.audit(user["id"], "violations_viewed", who=who.strip(), start=str(start), end=str(end))
         return rows
+
+    def violation_counts(self, touch: bool = True) -> dict:
+        self.require("audit.view", touch=touch)
+        return self.repo.violation_counts()
 
     def violators(self, start: date, end: date) -> list[dict]:
         self.require("audit.view")
