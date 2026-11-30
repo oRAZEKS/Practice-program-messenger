@@ -9,13 +9,14 @@
 новых сообщений.
 """
 
+import logging
+
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -32,7 +33,8 @@ KINDS = {
     "danger": ("#C00000", "⚠"),
     "info": ("#5B9BD5", "i"),
 }
-SHOW_MS = 6000  # сколько уведомление видно (пока курсор над ним — не скрывается)
+log = logging.getLogger(__name__)
+SHOW_MS = 8000  # сколько уведомление видно (пока курсор над ним — не скрывается)
 MAX_TOASTS = 4
 MARGIN = 16
 
@@ -105,7 +107,7 @@ class Toast(QWidget):
             "QPushButton { background: transparent; color: #8C8C8C; padding: 0; font-size: 12px; }"
             "QPushButton:hover { color: #1F1F1F; background: #F0F0F0; border-radius: 11px; }"
         )
-        close.clicked.connect(lambda: self.dismiss())
+        close.clicked.connect(lambda: self.dismiss("закрыто крестиком"))
 
         texts = QVBoxLayout()
         texts.setSpacing(2)
@@ -124,49 +126,50 @@ class Toast(QWidget):
         outer.addWidget(card)
         self.adjustSize()
 
-        self.opacity = QGraphicsOpacityEffect(self)
-        self.opacity.setOpacity(0.0)
-        self.setGraphicsEffect(self.opacity)
-        self.fade = QPropertyAnimation(self.opacity, b"opacity", self)
-        self.fade.setDuration(220)
+        # Анимация только положением (выезд справа и уезд вправо). Прозрачность через QGraphicsOpacityEffect
+        # не используется: вместе с тенью карточки на macOS она даёт исчезающие или пустые уведомления.
         self.slide = QPropertyAnimation(self, b"pos", self)
-        self.slide.setDuration(260)
+        self.slide.setDuration(280)
         self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(lambda: self.dismiss())
         self.closing = False
+        self.title = title
 
     def appear(self, target: QPoint) -> None:
-        self.move(target + QPoint(0, 24))
+        start = QPoint(self.parentWidget().width(), target.y())  # из-за правого края окна
+        self.move(start)
         self.show()
         self.raise_()
-        self.slide.setStartValue(self.pos())
-        self.slide.setEndValue(target)
-        self.slide.start()
-        self.fade.setStartValue(0.0)
-        self.fade.setEndValue(1.0)
-        self.fade.start()
+        self._animate(start, target)
         self.timer.start(SHOW_MS)
+        log.info("Уведомление показано: %s", self.title)
+
+    def _animate(self, start: QPoint, end: QPoint, done=None) -> None:
+        self.slide.stop()
+        try:
+            self.slide.finished.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        self.slide.setStartValue(start)
+        self.slide.setEndValue(end)
+        if done:
+            self.slide.finished.connect(done)
+        self.slide.start()
 
     def move_to(self, target: QPoint) -> None:
         """Плавный сдвиг, когда соседнее уведомление закрылось."""
-        if self.slide.state() == QPropertyAnimation.State.Running:
-            self.slide.stop()
-        self.slide.setStartValue(self.pos())
-        self.slide.setEndValue(target)
-        self.slide.start()
+        if not self.closing:
+            self._animate(self.pos(), target)
 
-    def dismiss(self) -> None:
+    def dismiss(self, reason: str = "время показа истекло") -> None:
         if self.closing:
             return
+        log.info("Уведомление скрыто (%s): %s", reason, self.title)
         self.closing = True
         self.timer.stop()
-        self.fade.stop()
-        self.fade.setStartValue(self.opacity.opacity())
-        self.fade.setEndValue(0.0)
-        self.fade.finished.connect(self._finish)
-        self.fade.start()
+        self._animate(self.pos(), QPoint(self.parentWidget().width() + 20, self.y()), self._finish)
 
     def _finish(self) -> None:
         self.hide()
@@ -186,7 +189,7 @@ class Toast(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
-            self.dismiss()
+            self.dismiss("щелчок")
         super().mouseReleaseEvent(event)
 
 
@@ -207,7 +210,7 @@ class Notifier(QObject):
 
     def notify(self, title: str, text: str = "", kind: str = "info", on_click=None, system: bool = True) -> None:
         if len(self.toasts) >= MAX_TOASTS:
-            self.toasts[0].dismiss()
+            self.toasts[0].dismiss("слишком много уведомлений")
         toast = Toast(self.window, title, text, kind)
         if on_click:
             toast.clicked.connect(on_click)
@@ -246,7 +249,7 @@ class Notifier(QObject):
 
     def clear(self) -> None:
         for t in list(self.toasts):
-            t.dismiss()
+            t.dismiss("окно закрыто")
         if self.tray:
             self.tray.hide()
 
