@@ -114,9 +114,14 @@ class MainWindow(QMainWindow):
         version = QLabel(f"Версия {APP_VERSION}")
         version.setProperty("muted", True)
         version.setToolTip("Версия программы; изменения описаны в файле CHANGELOG.md")
+        btn_logout = QPushButton("Выйти")
+        btn_logout.setProperty("secondary", True)
+        btn_logout.setToolTip("Завершить сеанс и вернуться к окну входа")
+        btn_logout.clicked.connect(lambda: self.app.logout())
         top.addWidget(who)
         top.addStretch()
         top.addWidget(version)
+        top.addWidget(btn_logout)
         central = QWidget()
         cv = QVBoxLayout(central)
         cv.addLayout(top)
@@ -138,11 +143,14 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ меню
     def _build_menu(self):
         m = self.module
+        # На macOS Qt по умолчанию переносит меню в общую строку меню вверху экрана — там его трудно найти
+        # и оно не попадает на снимок окна. Показываем меню внутри окна на всех системах одинаково.
+        self.menuBar().setNativeMenuBar(False)
         file_menu = self.menuBar().addMenu("Файл")
         self._action(file_menu, "Личный кабинет", lambda: self.app.open_profile(self), "Ctrl+P")
         self._action(file_menu, "Сменить пароль", lambda: self.app.open_change_password(self))
         file_menu.addSeparator()
-        self._action(file_menu, "Выйти из системы", lambda: self.app.logout(), "Ctrl+Q")
+        self._action(file_menu, "Выйти из системы", lambda: self.app.logout(), "Ctrl+Shift+L")
 
         service = self.menuBar().addMenu("Сервис")
         if m.has("users.manage"):
@@ -159,6 +167,9 @@ class MainWindow(QMainWindow):
 
     def _action(self, menu: QMenu, text: str, slot, shortcut: str | None = None) -> QAction:
         action = QAction(text, self)
+        # На macOS Qt по названию переносит пункты вроде «Выйти»/«Настройки» в меню приложения «Python» —
+        # запрещаем, чтобы все пункты оставались в меню окна.
+        action.setMenuRole(QAction.MenuRole.NoRole)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
         action.triggered.connect(slot)
