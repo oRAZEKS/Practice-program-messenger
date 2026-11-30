@@ -1,7 +1,7 @@
 """Контроллер приложения: переключение между окном входа и главным окном, открытие форм."""
 
-from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QEvent, QLibraryInfo, QLocale, QObject, QTranslator
+from PySide6.QtGui import QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from messenger.admin_windows import AdminPanel
@@ -11,6 +11,22 @@ from messenger.main_window import MainWindow
 from messenger.security_windows import ReportsWindow, SecurityConsole
 from messenger.user_windows import AlertDialog, ChangePasswordDialog, ProfileDialog
 from security_module.module import SecurityModule
+
+
+class QuitShortcut(QObject):
+    """Стандартное сочетание закрытия программы (Cmd+Q на macOS, Ctrl+Q в Windows/Linux) в любом окне.
+
+    Меню программы показывается внутри окна, поэтому системное меню macOS с пунктом «Завершить» не создаётся
+    и Cmd+Q само по себе не срабатывает — обрабатываем его на уровне всего приложения.
+    """
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and \
+                event.matches(QKeySequence.StandardKey.Quit):
+            QApplication.closeAllWindows()
+            QApplication.quit()
+            return True
+        return False
 
 
 class MessengerApp:
@@ -105,6 +121,8 @@ def run(module: SecurityModule) -> int:
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
     app.setStyleSheet(STYLE)
+    quit_shortcut = QuitShortcut(app)
+    app.installEventFilter(quit_shortcut)
     controller = MessengerApp(module)
     controller.start()
     code = app.exec()
