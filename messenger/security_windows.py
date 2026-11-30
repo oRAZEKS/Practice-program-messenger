@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from messenger.common import fill_table, fmt, guard, make_table, selected_key
+from security_module.auditfmt import describe, event_name
 from security_module.constants import (
     ACTION_RU,
     CATEGORIES,
@@ -535,8 +536,8 @@ class AuditPage(QWidget):
                 [
                     r["created_at"],
                     r["login"] or "—",
-                    EVENT_RU.get(r["event_type"], r["event_type"]),
-                    ", ".join(f"{k}: {v}" for k, v in (r["details"] or {}).items()),
+                    event_name(r["event_type"]),
+                    describe(r["details"]),
                 ]
                 for r in rows
             ],

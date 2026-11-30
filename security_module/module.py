@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from security_module import dlp
+from security_module.auditfmt import describe, event_name
 from security_module.charts import violations_chart
 from security_module.constants import ALERT_TYPES, REPORT_PERM, REPORT_RU, ROLE_RU, SETTING_LIMITS, STATUS_MOVES
 from security_module.extract import check_file
@@ -547,14 +548,17 @@ class SecurityModule:
         if status not in STATUS_MOVES.get(current["status"], set()):
             raise ValidationError("Недопустимый переход статуса: закрытый инцидент нельзя открыть заново")
         self.repo.set_incident_status(incident_id, status)
-        self.repo.audit(user["id"], "incident_status", incident=incident_id, status=status)
+        event = {"in_work": "incident_in_work", "closed": "incident_closed"}.get(status, "incident_status")
+        self.repo.audit(user["id"], event, incident=incident_id, title=current["title"], status=status)
 
     def add_comment(self, incident_id: int, text: str) -> None:
         user = self.require("incidents.manage")
         if not text.strip():
             raise ValidationError("Комментарий пустой")
         self.repo.add_comment(incident_id, user["id"], text.strip()[:1000])
-        self.repo.audit(user["id"], "incident_comment", incident=incident_id)
+        preview = text.strip().replace("\n", " ")
+        preview = preview if len(preview) <= 120 else preview[:117] + "…"
+        self.repo.audit(user["id"], "incident_comment", incident=incident_id, text=preview)
 
     def audit_page(self, login: str | None, day: date | None, event: str | None, page: int):
         self.require("audit.view")
@@ -601,7 +605,8 @@ class SecurityModule:
             "Журнал аудита",
             (day or date.today(), day or date.today()),
             ["Время", "Пользователь", "Событие", "Подробности"],
-            [[r["created_at"], r["login"] or "—", r["event_type"], str(r["details"])] for r in all_rows],
+            [[r["created_at"], r["login"] or "—", event_name(r["event_type"]), describe(r["details"])]
+             for r in all_rows],
             [f"Записей: {len(all_rows)}"],
         )
         self.repo.audit(user["id"], "audit_exported", rows=len(all_rows))

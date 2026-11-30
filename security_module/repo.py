@@ -11,6 +11,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from security_module.auditfmt import describe, event_name
 from security_module.crypto import Cipher
 from security_module.db import Database
 from security_module.dlp import Rule
@@ -639,7 +640,7 @@ class Repo:
             )
             return (
                 ["Время", "Пользователь", "Событие", "Подробности"],
-                [[r["created_at"], r["login"], r["event_type"], r["details"]] for r in rows],
+                [[r["created_at"], r["login"], event_name(r["event_type"]), describe(r["details"])] for r in rows],
                 [f"Всего событий: {len(rows)}"],
             )
         # report_type == "users": активность пользователей за период
