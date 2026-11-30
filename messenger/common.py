@@ -8,6 +8,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
+    QLabel,
     QMessageBox,
     QScroller,
     QTableWidget,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from security_module.db import DatabaseError
 from security_module.module import SecurityError, SessionExpired
+from security_module.passwords import password_checks
 
 log = logging.getLogger(__name__)
 
@@ -187,3 +189,27 @@ class _WheelAnimator(QObject):
         self.anim.setEndValue(self.target)
         self.anim.start()
         return True
+
+
+# ------------------------------------------------------------------ подсказка о сложности пароля
+class PasswordHint(QLabel):
+    """Требования к паролю с отметками ✓ / ✗, обновляются при вводе (как на современных сайтах)."""
+
+    def __init__(self, field, min_length: int = 8, parent=None):
+        super().__init__(parent)
+        self.min_length = min_length
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setWordWrap(True)
+        field.textChanged.connect(self.update_for)
+        self.update_for("")
+
+    def update_for(self, password: str):
+        lines = []
+        for label, ok in password_checks(password, self.min_length):
+            if not password:
+                lines.append(f"<span style='color:#7F7F7F'>• {label}</span>")
+            elif ok:
+                lines.append(f"<span style='color:#548235'>✓ {label}</span>")
+            else:
+                lines.append(f"<span style='color:#C00000'>✗ {label}</span>")
+        self.setText("Пароль:<br>" + "<br>".join(lines))

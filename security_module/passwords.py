@@ -55,12 +55,60 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
+# Ряды, внутри которых 3 символа подряд считаются простой последовательностью («123», «abc», «qwe», «йцу»)
+SEQUENCES = (
+    "01234567890",
+    "abcdefghijklmnopqrstuvwxyz",
+    "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+    "qwertyuiop", "asdfghjkl", "zxcvbnm",          # ряды клавиатуры (латиница)
+    "йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю",    # ряды клавиатуры (кириллица)
+)
+SPECIALS_HINT = "! @ # $ % ^ & * ( ) - _ = + . , ? и др."
+MAX_PASSWORD_LENGTH = 64  # верхняя граница: защита от очень длинного ввода (хеширование Argon2id ресурсоёмкое)
+
+
+def find_sequence(password: str, size: int = 3) -> str | None:
+    """Первая простая последовательность из size символов подряд: по алфавиту или клавиатуре
+    (в любую сторону: «123», «321», «qwe», «ewq») или один символ несколько раз («111»)."""
+    low = password.lower()
+    for i in range(len(low) - size + 1):
+        chunk = low[i:i + size]
+        if len(set(chunk)) == 1:
+            return password[i:i + size]
+        if any(chunk in row or chunk in row[::-1] for row in SEQUENCES):
+            return password[i:i + size]
+    return None
+
+
+def has_special(password: str) -> bool:
+    return any(not c.isalnum() and not c.isspace() for c in password)
+
+
+def password_checks(password: str, min_length: int = 8) -> list[tuple[str, bool]]:
+    """Требования политики и выполнено ли каждое — для подсказки при вводе пароля."""
+    return [
+        (f"от {min_length} до {MAX_PASSWORD_LENGTH} символов (сейчас {len(password)})",
+         min_length <= len(password) <= MAX_PASSWORD_LENGTH),
+        ("буквы и цифры", any(c.isalpha() for c in password) and any(c.isdigit() for c in password)),
+        (f"хотя бы один спецсимвол ({SPECIALS_HINT})", has_special(password)),
+        ("без последовательностей вроде 123, abc, qwe, 111", bool(password) and find_sequence(password) is None),
+    ]
+
+
 def password_problem(password: str, min_length: int = 8) -> str | None:
     """Проверяет пароль на соответствие политике. Возвращает текст ошибки или None."""
     if len(password) < min_length:
         return f"Пароль должен содержать не менее {min_length} символов"
+    if len(password) > MAX_PASSWORD_LENGTH:
+        return f"Пароль должен быть не длиннее {MAX_PASSWORD_LENGTH} символов"
     if not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
         return "Пароль должен содержать и буквы, и цифры"
+    if not has_special(password):
+        return f"Пароль должен содержать хотя бы один специальный символ: {SPECIALS_HINT}"
+    seq = find_sequence(password)
+    if seq:
+        return (f"Пароль не должен содержать простые последовательности символов подряд "
+                f"(как «123», «abc», «qwe», «111»): найдено «{seq}»")
     if password.lower() in WEAK_PASSWORDS:
         return "Этот пароль слишком распространён, придумайте другой"
     if len(set(password)) < 4:

@@ -18,7 +18,16 @@ from pathlib import Path
 from security_module import dlp
 from security_module.auditfmt import describe, event_name
 from security_module.charts import violations_chart
-from security_module.constants import ALERT_TYPES, REPORT_PERM, REPORT_RU, ROLE_RU, SETTING_LIMITS, STATUS_MOVES
+from security_module.constants import (
+    ALERT_TYPES,
+    LOGIN_MAX,
+    LOGIN_MIN,
+    REPORT_PERM,
+    REPORT_RU,
+    ROLE_RU,
+    SETTING_LIMITS,
+    STATUS_MOVES,
+)
 from security_module.extract import check_file
 from security_module.passwords import hash_password, password_problem, verify_password
 from security_module.repo import Repo
@@ -113,12 +122,13 @@ class SecurityModule:
             raise ValidationError("Введите ФИО полностью, только буквами")
         login = login.strip()
         if not (
-            3 <= len(login) <= 32
+            LOGIN_MIN <= len(login) <= LOGIN_MAX
             and login[0].isascii()
             and login[0].isalpha()
             and all(c.isascii() and (c.isalnum() or c in "_.") for c in login)
         ):
-            raise ValidationError("Логин: 3–32 латинских символа, цифры, «_» или «.», начинается с буквы")
+            raise ValidationError(f"Логин: от {LOGIN_MIN} до {LOGIN_MAX} символов — латиница, цифры, «_» или «.», "
+                                  "начинается с буквы")
         if self.repo.user_by_login(login):
             raise ValidationError("Такой логин уже занят")
         problem = password_problem(password, self.repo.setting_int("min_password_length", 8))
@@ -131,6 +141,10 @@ class SecurityModule:
             raise ValidationError("Код уже использован")
         self.repo.audit(uid, "user_registered", login=login, role=invite["role"])
         return self.login(login, password)
+
+    def password_min_length(self) -> int:
+        """Минимальная длина пароля из настроек безопасности (для подсказки на формах; вход не требуется)."""
+        return self.repo.setting_int("min_password_length", 8)
 
     def logout(self, reason: str = "logout") -> None:
         if self.user:

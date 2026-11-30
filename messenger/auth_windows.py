@@ -14,8 +14,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from messenger.common import guard
-from security_module.constants import APP_NAME, APP_VERSION, AUTHOR
+from messenger.common import PasswordHint, guard
+from security_module.constants import APP_NAME, APP_VERSION, AUTHOR, LOGIN_MAX, LOGIN_MIN
+from security_module.passwords import MAX_PASSWORD_LENGTH
 from security_module.module import SecurityError, SecurityModule
 
 
@@ -39,6 +40,8 @@ class LoginWindow(QWidget):
         subtitle.setProperty("muted", True)
         self.login = QLineEdit(placeholderText="Логин")
         self.password = QLineEdit(placeholderText="Пароль")
+        self.login.setMaxLength(LOGIN_MAX)
+        self.password.setMaxLength(MAX_PASSWORD_LENGTH)
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.returnPressed.connect(lambda: self.do_login())
         self.message = QLabel("")
@@ -107,13 +110,18 @@ class RegisterDialog(QDialog):
         self.setMinimumWidth(420)
         self.code = QLineEdit(placeholderText="Код от администратора, например 7KQ2M9XW4P")
         self.full_name = QLineEdit(placeholderText="Фамилия Имя Отчество")
-        self.login = QLineEdit(placeholderText="Латиница, 3–32 символа")
+        self.login = QLineEdit(placeholderText=f"Латиница, {LOGIN_MIN}–{LOGIN_MAX} символа")
+        self.login.setMaxLength(LOGIN_MAX)  # больше набрать нельзя
+        self.login_count = QLabel("")
+        self.login_count.setProperty("muted", True)
+        self.login.textChanged.connect(lambda t: self.login_count.setText(f"{len(t)}/{LOGIN_MAX}"))
+        self.login.textChanged.emit("")
         self.password = QLineEdit()
         self.password2 = QLineEdit()
         for f in (self.password, self.password2):
             f.setEchoMode(QLineEdit.EchoMode.Password)
-        hint = QLabel("Пароль: не менее 8 символов, буквы и цифры.")
-        hint.setProperty("muted", True)
+            f.setMaxLength(MAX_PASSWORD_LENGTH)
+        hint = PasswordHint(self.password, module.password_min_length())
         self.error = QLabel("")
         self.error.setStyleSheet("color: #C00000;")
         self.error.setWordWrap(True)
@@ -121,7 +129,10 @@ class RegisterDialog(QDialog):
         form = QFormLayout()
         form.addRow("Инвайт-код:", self.code)
         form.addRow("ФИО:", self.full_name)
-        form.addRow("Логин:", self.login)
+        login_row = QHBoxLayout()
+        login_row.addWidget(self.login, 1)
+        login_row.addWidget(self.login_count)
+        form.addRow("Логин:", login_row)
         form.addRow("Пароль:", self.password)
         form.addRow("Повтор пароля:", self.password2)
         ok = QPushButton("Зарегистрироваться")

@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from messenger.common import fill_table, fmt, guard, make_table
+from messenger.common import PasswordHint, fill_table, fmt, guard, make_table
+from security_module.passwords import MAX_PASSWORD_LENGTH
 from security_module.constants import ALERT_TYPES, ROLE_RU, SEVERITY_RU, STATUS_RU
 from security_module.module import SecurityError, SecurityModule
 
@@ -113,12 +114,14 @@ class ChangePasswordDialog(QDialog):
         self.old, self.new, self.new2 = QLineEdit(), QLineEdit(), QLineEdit()
         for f in (self.old, self.new, self.new2):
             f.setEchoMode(QLineEdit.EchoMode.Password)
+            f.setMaxLength(MAX_PASSWORD_LENGTH)
         self.error = QLabel("")
         self.error.setStyleSheet("color: #C00000;")
         form = QFormLayout(self)
         form.addRow("Текущий пароль:", self.old)
         form.addRow("Новый пароль:", self.new)
         form.addRow("Повтор нового:", self.new2)
+        form.addRow(PasswordHint(self.new, module.password_min_length()))
         form.addRow(self.error)
         ok = QPushButton("Сохранить")
         ok.clicked.connect(lambda: self.submit())

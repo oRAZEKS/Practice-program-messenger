@@ -170,7 +170,22 @@ def test_passwords():
     assert passwords.password_problem("short1")  # короткий
     assert passwords.password_problem("onlyletters")  # нет цифр
     assert passwords.password_problem("qwerty123")  # распространённый
-    assert passwords.password_problem("Secur2026x") is None
+    assert passwords.password_problem("Secur2026x")  # нет спецсимвола
+    assert passwords.password_problem("Sec!ur2026x") is None
+    assert passwords.password_problem("Sec!ur2026xa") is None
+
+
+def test_password_sequences():
+    """Простые последовательности из 3 символов подряд запрещены — по алфавиту, цифрам, клавиатуре, повтор."""
+    for bad in ("Xk9!abc7Lm", "Xk9!cba7Lm", "Tr!y123Lmn", "Tr!y321Lmn", "Rt!qwe7Lmn", "Rt!7фывLmn", "Rt!7ЙЦУLmn",
+                "Gh5!kkk2mn", "Gh5!222kmn"):
+        assert "последовательности" in passwords.password_problem(bad), bad
+    for good in ("Gh5!k2Vm8n", "a9!Dz3Lp", "Т7!ъ9мРюж4"):
+        assert passwords.password_problem(good) is None, good
+    assert all(ok for _, ok in passwords.password_checks("Gh5!k2Vm8n"))
+    too_long = "Gh5!k2Vm8n" * 7  # 70 символов
+    assert "не длиннее" in passwords.password_problem(too_long)
+    assert not passwords.password_checks(too_long)[0][1]
 
 
 def test_invite_code():
