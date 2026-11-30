@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from messenger.common import ask_yes, fill_table, guard, make_table, selected_key
+from messenger.common import ask_yes, fill_table, guard, make_table, selected_key, smooth_scrolling
 from security_module.constants import ROLE_RU, SETTING_LIMITS
 from security_module.module import SecurityModule
 
@@ -218,8 +218,10 @@ class GroupsWindow(QDialog):
         self.setWindowTitle("Группы")
         self.resize(640, 420)
         self.groups = QListWidget()
+        smooth_scrolling(self.groups)
         self.groups.currentItemChanged.connect(lambda cur, prev: self.show_members())
         self.members = QListWidget()
+        smooth_scrolling(self.members)
         new = QPushButton("Создать группу")
         new.clicked.connect(lambda: self.create())
         add = QPushButton("Добавить участника")

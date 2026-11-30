@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
-from messenger.common import guard  # noqa: E402
+from messenger.common import guard, smooth_scrolling  # noqa: E402
 from security_module.dashboard_charts import (  # noqa: E402
     BG,
     BORDER,
@@ -70,6 +70,14 @@ QWidget#dashboard QPushButton:hover {{ border-color: #6E9FFF; }}
 
 def qdatetime(value: datetime) -> QDateTime:
     return QDateTime(QDate(value.year, value.month, value.day), QTime(value.hour, value.minute))
+
+
+class Canvas(FigureCanvasQTAgg):
+    """Холст графиков, который не забирает себе прокрутку: колёсико и жесты тачпада уходят
+    области прокрутки (иначе страница не листалась, пока курсор над графиками)."""
+
+    def wheelEvent(self, event):
+        event.ignore()
 
 
 class DashboardPage(QWidget):
@@ -125,12 +133,13 @@ class DashboardPage(QWidget):
         # Холст с фиксированной высотой рядов внутри прокрутки: панели не сжимаются и подписи не налезают
         # друг на друга; на экранах Retina matplotlib сам рисует с удвоенной плотностью пикселей.
         self.figure = Figure(facecolor=BG, dpi=DPI)
-        self.canvas = FigureCanvasQTAgg(self.figure)
+        self.canvas = Canvas(self.figure)
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.canvas)
         self.scroll.setWidgetResizable(False)
         self.scroll.setStyleSheet(f"QScrollArea {{ background: {BG}; border: none; }}")
         self.scroll.viewport().setStyleSheet(f"background: {BG};")
+        smooth_scrolling(self.scroll)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.addLayout(bar)

@@ -4,8 +4,16 @@ import functools
 import logging
 from datetime import date, datetime
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMessageBox, QTableWidget, QTableWidgetItem, QWidget
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHeaderView,
+    QMessageBox,
+    QScroller,
+    QTableWidget,
+    QTableWidgetItem,
+    QWidget,
+)
 
 from security_module.db import DatabaseError
 from security_module.module import SecurityError, SessionExpired
@@ -92,6 +100,7 @@ def make_table(headers: list[str], stretch_last: bool = True) -> QTableWidget:
     header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     if stretch_last:
         header.setStretchLastSection(True)
+    smooth_scrolling(table)
     return table
 
 
@@ -127,3 +136,54 @@ def ask_yes(parent, title: str, text: str) -> bool:
     box.setEscapeButton(no)
     box.exec()
     return box.clickedButton() is yes
+
+
+# ------------------------------------------------------------------ плавная прокрутка
+SCROLL_STEP_PX = 120  # на сколько точек прокручивает один «щелчок» колёсика мыши
+SCROLL_ANIM_MS = 220
+
+
+def smooth_scrolling(view) -> None:
+    """Плавная прокрутка любой области (список, таблица, страница):
+
+    - прокрутка по пикселям, а не по строкам — тачпад Mac (два пальца, инерция) двигает плавно;
+    - колёсико мыши — с короткой анимацией вместо рывков на целую строку;
+    - сенсорный экран — прокрутка пальцем с инерцией (QScroller).
+    """
+    if isinstance(view, QAbstractItemView):
+        view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        view.verticalScrollBar().setSingleStep(24)
+    QScroller.grabGesture(view.viewport(), QScroller.ScrollerGestureType.TouchGesture)
+    view.viewport().installEventFilter(_WheelAnimator(view))
+
+
+class _WheelAnimator(QObject):
+    """Анимирует прокрутку колёсиком мыши; события тачпада (с точным смещением в точках) не трогает."""
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.anim = QPropertyAnimation(view.verticalScrollBar(), b"value", self)
+        self.anim.setDuration(SCROLL_ANIM_MS)
+        self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.target = None
+
+    def eventFilter(self, obj, event):
+        if event.type() != QEvent.Type.Wheel:
+            return False
+        if not event.pixelDelta().isNull() or event.modifiers() != Qt.KeyboardModifier.NoModifier:
+            self.target = None
+            return False  # тачпад уже плавный (и с инерцией), Shift/Ctrl — стандартное поведение
+        delta = event.angleDelta().y()
+        if not delta:
+            return False
+        bar = self.view.verticalScrollBar()
+        running = self.anim.state() == QPropertyAnimation.State.Running
+        start = self.target if running and self.target is not None else bar.value()
+        self.target = max(bar.minimum(), min(bar.maximum(), int(start - delta / 120 * SCROLL_STEP_PX)))
+        self.anim.stop()
+        self.anim.setStartValue(bar.value())
+        self.anim.setEndValue(self.target)
+        self.anim.start()
+        return True

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from messenger.common import ask_yes, fmt, guard
+from messenger.common import ask_yes, fmt, guard, smooth_scrolling
 from messenger.dashboard import DashboardPage
 from messenger.notifications import Notifier
 from messenger.security_windows import (
@@ -85,6 +85,7 @@ class MainWindow(QMainWindow):
         self.search = QLineEdit(placeholderText="Поиск собеседника…")
         self.search.textChanged.connect(lambda: self.render_contacts())
         self.contacts = QListWidget()
+        smooth_scrolling(self.contacts)
         self.contacts.currentItemChanged.connect(lambda cur, prev: self.open_chat(cur))
         left = QWidget()
         lv = QVBoxLayout(left)
@@ -97,6 +98,7 @@ class MainWindow(QMainWindow):
         self.header = QLabel("Выберите собеседника слева")
         self.header.setProperty("title", True)
         self.messages = QListWidget()
+        smooth_scrolling(self.messages)
         self.messages.setWordWrap(True)
         self.messages.setSpacing(4)
         # Сообщения не выделяются при щелчке: выделение накладывало полупрозрачную подсветку на «пузырь».
