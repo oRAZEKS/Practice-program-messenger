@@ -1,0 +1,371 @@
+"""Главное окно мессенджера: список собеседников и групп, переписка, отправка сообщений и файлов."""
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QKeyEvent, QKeySequence
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from messenger.common import ask_yes, fmt, guard
+from security_module.constants import APP_NAME, APP_VERSION, ROLE_RU
+from security_module.module import SecurityModule
+
+POLL_MS = 3000  # период фонового обновления переписки, мс
+
+
+class MessageInput(QPlainTextEdit):
+    """Поле ввода сообщения: Enter — отправить, Shift+Enter — перенос строки (как в привычных мессенджерах)."""
+    submitted = Signal()
+
+    def keyPressEvent(self, event: QKeyEvent):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and \
+                not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self.submitted.emit()
+            return
+        super().keyPressEvent(event)
+
+
+class MainWindow(QMainWindow):
+    """Форма 3. Главное окно системы обмена сообщениями."""
+
+    def __init__(self, module: SecurityModule, app):
+        super().__init__()
+        self.module = module
+        self.app = app  # контроллер приложения: открывает остальные окна
+        self.current: tuple[str, int, str] | None = None  # (тип, id, название) открытой переписки
+        self.shown_state = None  # (последнее сообщение, число прочитанных своих) — чтобы не перерисовывать зря
+        self.last_violation = module.last_violation_id() if module.has("audit.view") else 0
+        self.new_violations = 0
+
+        user = module.user
+        self.setWindowTitle(f"{APP_NAME} v{APP_VERSION} — {user['full_name']} ({ROLE_RU[user['role']]})")
+        self.resize(1000, 650)
+        self._build_menu()
+
+        # ---- левая панель: поиск и список собеседников / групп
+        self.search = QLineEdit(placeholderText="Поиск собеседника…")
+        self.search.textChanged.connect(lambda: self.render_contacts())
+        self.contacts = QListWidget()
+        self.contacts.currentItemChanged.connect(lambda cur, prev: self.open_chat(cur))
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.addWidget(QLabel("<b>Собеседники и группы</b>"))
+        lv.addWidget(self.search)
+        lv.addWidget(self.contacts)
+
+        # ---- правая панель: переписка и поле ввода
+        self.header = QLabel("Выберите собеседника слева")
+        self.header.setProperty("title", True)
+        self.messages = QListWidget()
+        self.messages.setWordWrap(True)
+        self.messages.setSpacing(4)
+        # Сообщения не выделяются при щелчке: выделение накладывало полупрозрачную подсветку на «пузырь».
+        # Контекстное меню и двойной щелчок по файлу работают без выделения.
+        self.messages.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.messages.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.messages.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.messages.customContextMenuRequested.connect(self.message_menu)
+        self.messages.itemDoubleClicked.connect(self.download_item)
+        self.input = MessageInput(placeholderText="Сообщение… (Enter — отправить, Shift+Enter — новая строка)")
+        self.input.setFixedHeight(80)
+        self.input.submitted.connect(lambda: self.send())
+        self.btn_send = QPushButton("Отправить")
+        self.btn_send.clicked.connect(lambda: self.send())
+        self.btn_file = QPushButton("📎 Файл")
+        self.btn_file.setProperty("secondary", True)
+        self.btn_file.clicked.connect(lambda: self.send_file())
+        buttons = QVBoxLayout()
+        buttons.addWidget(self.btn_send)
+        buttons.addWidget(self.btn_file)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.input)
+        bottom.addLayout(buttons)
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        rv.addWidget(self.header)
+        rv.addWidget(self.messages)
+        rv.addLayout(bottom)
+
+        splitter = QSplitter()
+        splitter.addWidget(left)
+        splitter.addWidget(right)
+        splitter.setSizes([280, 720])
+
+        # ---- верхняя строка: текущий пользователь и версия программы
+        top = QHBoxLayout()
+        who = QLabel(f"👤 {user['full_name']} · {ROLE_RU[user['role']]}")
+        version = QLabel(f"Версия {APP_VERSION}")
+        version.setProperty("muted", True)
+        version.setToolTip("Версия программы; изменения описаны в файле CHANGELOG.md")
+        top.addWidget(who)
+        top.addStretch()
+        top.addWidget(version)
+        central = QWidget()
+        cv = QVBoxLayout(central)
+        cv.addLayout(top)
+        cv.addWidget(splitter, 1)
+        self.setCentralWidget(central)
+        self.set_input_enabled(False)
+
+        self.status = QLabel("")
+        self.statusBar().addPermanentWidget(self.status)
+        self.statusBar().showMessage("Переписка защищена: DLP-контроль, шифрование AES-256-GCM, журнал аудита")
+
+        self.contact_rows: list[dict] = []
+        self.refresh_contacts(touch=True)
+        # Фоновое обновление: новые сообщения и (для специалиста по ИБ) новые нарушения
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(lambda: self.poll())
+        self.timer.start(POLL_MS)
+
+    # ------------------------------------------------------------------ меню
+    def _build_menu(self):
+        m = self.module
+        file_menu = self.menuBar().addMenu("Файл")
+        self._action(file_menu, "Личный кабинет", lambda: self.app.open_profile(self), "Ctrl+P")
+        self._action(file_menu, "Сменить пароль", lambda: self.app.open_change_password(self))
+        file_menu.addSeparator()
+        self._action(file_menu, "Выйти из системы", lambda: self.app.logout(), "Ctrl+Q")
+
+        service = self.menuBar().addMenu("Сервис")
+        if m.has("users.manage"):
+            self._action(service, "Панель администратора", lambda: self.app.open_admin_panel(self))
+        if m.has("audit.view"):
+            self.console_action = self._action(service, "Консоль безопасности", lambda: self.open_console())
+        if m.has("complaint.create"):
+            self._action(service, "Сообщить об инциденте ИБ…", lambda: self.app.open_alert(self))
+        if m.allowed_reports():
+            self._action(service, "Отчёты", lambda: self.app.open_reports(self))
+
+        help_menu = self.menuBar().addMenu("Справка")
+        self._action(help_menu, "Справка по системе", lambda: self.app.open_help(self), "F1")
+
+    def _action(self, menu: QMenu, text: str, slot, shortcut: str | None = None) -> QAction:
+        action = QAction(text, self)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+        action.triggered.connect(slot)
+        menu.addAction(action)
+        return action
+
+    def open_console(self):
+        self.new_violations = 0
+        self.console_action.setText("Консоль безопасности")
+        self.status.setText("")
+        self.app.open_security_console(self)
+
+    # ------------------------------------------------------------------ собеседники
+    @guard
+    def refresh_contacts(self, touch: bool = False):
+        self.contact_rows = self.module.contacts(touch=touch)
+        self.render_contacts()
+
+    def render_contacts(self):
+        """Перерисовка списка: у собеседников с непрочитанными сообщениями — «● N» и полужирный шрифт.
+
+        Число непрочитанных хранится в БД, поэтому сохраняется после выхода и повторного входа.
+        """
+        selected = self.current[:2] if self.current else None
+        query = self.search.text().strip().lower()
+        self.contacts.blockSignals(True)
+        self.contacts.clear()
+        for c in self.contact_rows:
+            if query and query not in c["title"].lower():
+                continue
+            key = (c["kind"], c["id"])
+            unread = c["unread"] if key != selected else 0
+            title = ("👥 #" if c["kind"] == "g" else "👤 ") + c["title"] + (f"  ● {unread}" if unread else "")
+            item = QListWidgetItem(title)
+            item.setData(Qt.ItemDataRole.UserRole, (c["kind"], c["id"], c["title"]))
+            if unread:
+                f = item.font()
+                f.setBold(True)
+                item.setFont(f)
+            self.contacts.addItem(item)
+            if key == selected:
+                self.contacts.setCurrentItem(item)
+        self.contacts.blockSignals(False)
+
+    # ------------------------------------------------------------------ переписка
+    def set_input_enabled(self, enabled: bool):
+        for w in (self.input, self.btn_send, self.btn_file):
+            w.setEnabled(enabled)
+
+    @guard
+    def open_chat(self, item: QListWidgetItem | None):
+        if item is None:
+            return
+        kind, cid, title = item.data(Qt.ItemDataRole.UserRole)
+        self.current = (kind, cid, title)
+        self.shown_state = None
+        self.header.setText(("Группа #" if kind == "g" else "") + title)
+        self.set_input_enabled(True)
+        self.load_messages(touch=True)
+
+    @guard
+    def load_messages(self, touch: bool = False):
+        if not self.current:
+            return
+        kind, cid, _ = self.current
+        rows = self.module.conversation(kind, cid, touch=touch)
+        me = self.module.user["id"]
+        state = (rows[-1]["id"] if rows else 0, sum(1 for r in rows if r["sender_id"] == me and r["read_at"]))
+        if not touch and state == self.shown_state:
+            return  # ни новых сообщений, ни новых отметок о прочтении — не перерисовываем
+        self.shown_state = state
+        self.messages.clear()
+        for r in rows:
+            mine = r["sender_id"] == me
+            text = r["text"]
+            if r["file_id"]:
+                size = f"{(r['size_bytes'] or 0) / 1024:.1f} КБ"
+                text = f"📎 {r['file_name']} ({size}) — двойной щелчок, чтобы скачать"
+                if r["check_status"] == "unchecked":
+                    text += "\n⚠ содержимое не проверено"
+            mark = "  ⚠ отправлено с предупреждением" if r["dlp_status"] == "warned" else ""
+            if mine and kind == "u":
+                mark += "  ✓✓ прочитано" if r["read_at"] else "  ✓ доставлено"
+            item = QListWidgetItem(f"{'Вы' if mine else r['sender']} · {fmt(r['created_at'])}{mark}\n{text}")
+            item.setData(Qt.ItemDataRole.UserRole, r)
+            item.setBackground(QColor("#DDEBF7" if mine else "#F2F2F2"))
+            item.setForeground(QColor("#1F1F1F"))  # тёмный текст на светлом фоне при любой теме системы
+            if mine:
+                item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
+            self.messages.addItem(item)
+        self.messages.scrollToBottom()
+
+    def poll(self):
+        """Фоновое обновление без продления сессии (таймаут бездействия продолжает идти)."""
+        if not self.module.user:
+            return
+        self.refresh_contacts(touch=False)
+        if not self.module.user:
+            return
+        self.load_messages(touch=False)
+        if self.module.user and self.module.has("audit.view"):
+            self.check_violations()
+
+    @guard
+    def check_violations(self):
+        """Уведомление специалиста по ИБ о новых нарушениях в момент их появления."""
+        fresh = self.module.violations(self.last_violation, touch=False)
+        if fresh:
+            self.last_violation = fresh[0]["id"]
+            self.new_violations += len(fresh)
+            v = fresh[0]
+            self.status.setText(f"⚠ Новых нарушений: {self.new_violations}")
+            self.status.setStyleSheet("color: #C00000; font-weight: bold;")
+            self.console_action.setText(f"Консоль безопасности ({self.new_violations})")
+            self.statusBar().showMessage(f"Нарушение: {v['rule_name'] or 'жалоба'} — {v['full_name']}", 15000)
+
+    # ------------------------------------------------------------------ отправка
+    @guard
+    def send(self):
+        if not self.current:
+            return
+        text = self.input.toPlainText()
+        if not text.strip():
+            return
+        kind, cid, title = self.current
+        result = self.module.send_text(kind, cid, text)
+        if result.status == "warn":
+            if not ask_yes(
+                self,
+                "Проверка содержимого",
+                f"В сообщении обнаружено: {result.rule_names}.\n\n"
+                "Убедитесь, что получатель имеет право на эти сведения. Отправить?",
+            ):
+                return
+            result = self.module.send_text(kind, cid, text, confirmed=True)
+        if result.status == "blocked":
+            QMessageBox.warning(
+                self, "Сообщение заблокировано", f"{result.reason}\n\nСработали правила: {result.rule_names}"
+            )
+            return
+        self.input.clear()
+        self.load_messages(touch=True)
+
+    @guard
+    def send_file(self):
+        if not self.current:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Выберите файл для отправки")
+        if not path:
+            return
+        kind, cid, _ = self.current
+        self.statusBar().showMessage("Проверка файла модулем безопасности…")
+        result = self.module.send_file(kind, cid, path)
+        if result.status == "warn":
+            details = (result.reason + "\n" if result.reason else "") + (
+                f"Обнаружено: {result.rule_names}.\n" if result.findings else ""
+            )
+            if not ask_yes(self, "Проверка файла", f"{details}\nОтправить файл «{Path(path).name}»?"):
+                self.statusBar().clearMessage()
+                return
+            result = self.module.send_file(kind, cid, path, confirmed=True)
+        self.statusBar().clearMessage()
+        if result.status == "blocked":
+            QMessageBox.warning(
+                self,
+                "Файл не отправлен",
+                result.reason + (f"\n\nСработали правила: {result.rule_names}" if result.findings else ""),
+            )
+            return
+        self.load_messages(touch=True)
+
+    # ------------------------------------------------------------------ действия с сообщением
+    def message_menu(self, pos):
+        item = self.messages.itemAt(pos)
+        if not item:
+            return
+        r = item.data(Qt.ItemDataRole.UserRole)
+        menu = QMenu(self)
+        if r["file_id"]:
+            menu.addAction("Скачать файл…", lambda: self.download_item(item))
+        if self.module.has("complaint.create") and r["sender_id"] != self.module.user["id"]:
+            menu.addAction("🚩 Пожаловаться в отдел ИБ", lambda: self.complain(r["id"]))
+        menu.addAction("Копировать текст", lambda: self._copy(r["text"]))
+        menu.exec(self.messages.mapToGlobal(pos))
+
+    def _copy(self, text: str):
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(text)
+
+    @guard
+    def download_item(self, item: QListWidgetItem):
+        r = item.data(Qt.ItemDataRole.UserRole)
+        if not r or not r["file_id"]:
+            return
+        name, data = self.module.download_file(r["file_id"])
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить файл", name)
+        if path:
+            Path(path).write_bytes(data)
+            self.statusBar().showMessage(f"Файл сохранён: {path}", 5000)
+
+    @guard
+    def complain(self, message_id: int):
+        if ask_yes(self, "Жалоба", "Сообщить специалисту по ИБ о подозрительном сообщении?"):
+            self.module.complain(message_id)
+            QMessageBox.information(self, "Жалоба", "Жалоба отправлена в отдел информационной безопасности.")
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        super().closeEvent(event)
