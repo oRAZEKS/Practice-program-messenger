@@ -10,6 +10,8 @@
 """
 
 import logging
+import subprocess
+import sys
 
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
@@ -34,6 +36,7 @@ KINDS = {
     "info": ("#5B9BD5", "i"),
 }
 log = logging.getLogger(__name__)
+APP_TITLE = "Защищённый мессенджер"
 SHOW_MS = 8000  # сколько уведомление видно (пока курсор над ним — не скрывается)
 MAX_TOASTS = 4
 MARGIN = 16
@@ -193,6 +196,31 @@ class Toast(QWidget):
         super().mouseReleaseEvent(event)
 
 
+def _applescript_str(value: str) -> str:
+    """Строка для AppleScript: кавычки и обратные слэши экранируются, переводы строк убираются."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+
+
+def system_notification(title: str, text: str) -> None:
+    """Системное уведомление ОС (Центр уведомлений macOS / уведомления Windows).
+
+    На macOS уведомление программы на Python через QSystemTrayIcon не показывается (интерпретатор не
+    является «приложением» с разрешением на уведомления), поэтому используется штатная команда
+    osascript «display notification». При первом уведомлении macOS может спросить разрешение.
+    """
+    if sys.platform == "darwin":
+        script = (f"display notification {_applescript_str(text)} with title {_applescript_str(APP_TITLE)} "
+                  f"subtitle {_applescript_str(title)} sound name \"Glass\"")
+        try:
+            subprocess.Popen(["osascript", "-e", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            log.info("Системное уведомление macOS: %s", title)
+        except OSError as exc:
+            log.warning("Системное уведомление не отправлено: %s", exc)
+    elif Notifier.tray:
+        Notifier.tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, SHOW_MS)
+        log.info("Системное уведомление: %s", title)
+
+
 class Notifier(QObject):
     """Стопка уведомлений в правом нижнем углу окна + системные уведомления."""
 
@@ -224,8 +252,7 @@ class Notifier(QObject):
         toast.appear(self._position(len(self.toasts) - 1, toast))
         if system and not self.host.isActiveWindow():
             QApplication.alert(self.host)  # Dock / панель задач: программа требует внимания
-            if Notifier.tray:
-                Notifier.tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, SHOW_MS)
+            system_notification(title, text)
 
     def _position(self, index: int, toast: Toast) -> QPoint:
         """Координаты карточки: снизу вверх от правого нижнего угла (над строкой состояния)."""
