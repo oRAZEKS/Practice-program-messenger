@@ -10,6 +10,7 @@
 import argparse
 import faulthandler
 import logging
+import os
 import sys
 from logging.handlers import RotatingFileHandler
 
@@ -76,9 +77,14 @@ def main() -> int:
     from messenger.app import run
 
     try:
-        return run(SecurityModule(repo))
+        code = run(SecurityModule(repo))
     finally:
         db.close()
+    # Окна закрыты, сессия завершена, БД закрыта. Завершаем процесс сразу, минуя уничтожение объектов Qt
+    # интерпретатором Python: на macOS оно иногда заканчивается Segmentation fault уже после работы программы.
+    logging.shutdown()
+    sys.stdout.flush()
+    os._exit(code)
 
 
 if __name__ == "__main__":

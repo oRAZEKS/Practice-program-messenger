@@ -10,6 +10,7 @@ from messenger.admin_windows import AdminPanel
 from messenger.auth_windows import HelpDialog, LoginWindow
 from messenger.common import STYLE, SessionHandler, guard
 from messenger.main_window import MainWindow
+from messenger.notifications import Notifier
 from messenger.security_windows import ReportsWindow, SecurityConsole
 from messenger.user_windows import AlertDialog, ChangePasswordDialog, ProfileDialog
 from security_module.module import SecurityModule
@@ -148,4 +149,17 @@ def run(module: SecurityModule) -> int:
     code = app.exec()
     if module.user:
         module.logout("app_closed")  # закрытие программы завершает сессию
+    # Явная уборка объектов Qt до завершения Python: иначе на macOS порядок уничтожения окон, значка
+    # в строке меню и самого приложения может привести к аварийному завершению (Segmentation fault).
+    app.removeEventFilter(quit_shortcut)
+    if Notifier.tray:
+        Notifier.tray.hide()
+        Notifier.tray.deleteLater()
+        Notifier.tray = None
+    if controller.main:
+        controller.main.timer.stop()
+        controller.main.deleteLater()
+    controller.login_window.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
     return code
