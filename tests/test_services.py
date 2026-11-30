@@ -206,7 +206,8 @@ def test_dashboard_png():
             "by_action": [{"name": "block", "n": 4}], "by_category": [{"name": "ПДн", "n": 12}],
             "top_rules": [{"name": "Паспорт РФ", "n": 4}], "top_users": [{"name": "Иванов И. И.", "n": 4}],
             "heatmap": [{"dow": 1, "hour": 10, "n": 3}]}
-    assert dashboard_png(data, 12, 7, 60)[:4] == b"\x89PNG"
+    assert dashboard_png(data, 16, 60)[:4] == b"\x89PNG"  # широкое окно
+    assert dashboard_png(data, 9, 60)[:4] == b"\x89PNG"  # узкое окно: панели друг под другом
     empty = dict(data, series=[], by_category=[], top_rules=[], top_users=[], heatmap=[],
                  totals=dict(totals, violations=0, violations_prev=0))
-    assert dashboard_png(empty, 12, 7, 60)[:4] == b"\x89PNG"
+    assert dashboard_png(empty, 12, 60)[:4] == b"\x89PNG"

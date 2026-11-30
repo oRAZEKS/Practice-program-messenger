@@ -21,13 +21,21 @@ from PySide6.QtWidgets import (  # noqa: E402
     QLabel,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from messenger.common import guard  # noqa: E402
-from security_module.dashboard_charts import BG, BORDER, MUTED, PANEL, TEXT, render_dashboard  # noqa: E402
+from security_module.dashboard_charts import (  # noqa: E402
+    BG,
+    BORDER,
+    MUTED,
+    PANEL,
+    TEXT,
+    layout_height,
+    render_dashboard,
+)
 from security_module.module import SecurityModule  # noqa: E402
 
 RANGES = [
@@ -42,6 +50,7 @@ RANGES = [
     ("Свой период…", None),
 ]
 DEFAULT_RANGE = 4  # 7 дней
+DPI = 100  # логических точек на дюйм: размеры панелей в dashboard_charts заданы в дюймах
 STEPS = [("Шаг: авто", "auto"), ("Шаг: минута", "minute"), ("Шаг: час", "hour"), ("Шаг: день", "day"),
          ("Шаг: неделя", "week"), ("Шаг: месяц", "month")]
 REFRESH = [("Автообновление: выкл", 0), ("каждые 10 с", 10), ("каждые 30 с", 30), ("каждую минуту", 60)]
@@ -113,14 +122,19 @@ class DashboardPage(QWidget):
                   btn_refresh, btn_png):
             bar.addWidget(w)
 
-        self.figure = Figure(facecolor=BG)
+        # Холст с фиксированной высотой рядов внутри прокрутки: панели не сжимаются и подписи не налезают
+        # друг на друга; на экранах Retina matplotlib сам рисует с удвоенной плотностью пикселей.
+        self.figure = Figure(facecolor=BG, dpi=DPI)
         self.canvas = FigureCanvasQTAgg(self.figure)
-        self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.canvas.setMinimumSize(900, 560)
+        self.scroll = QScrollArea()
+        self.scroll.setWidget(self.canvas)
+        self.scroll.setWidgetResizable(False)
+        self.scroll.setStyleSheet(f"QScrollArea {{ background: {BG}; border: none; }}")
+        self.scroll.viewport().setStyleSheet(f"background: {BG};")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.addLayout(bar)
-        layout.addWidget(self.canvas, 1)
+        layout.addWidget(self.scroll, 1)
 
         self.auto = QTimer(self)
         self.auto.timeout.connect(lambda: self.reload(touch=False))
@@ -164,7 +178,15 @@ class DashboardPage(QWidget):
         self.updated.setText(f"шаг — {bucket_ru[self.data['bucket']]} · обновлено {datetime.now():%H:%M:%S}")
         self.draw()
 
+    def fit_canvas(self):
+        """Ширина холста — по ширине окна, высота — сколько нужно раскладке (лишнее прокручивается)."""
+        width = max(700, self.scroll.viewport().width())
+        height = int(layout_height(width / DPI) * DPI)
+        if (self.canvas.width(), self.canvas.height()) != (width, height):
+            self.canvas.setFixedSize(width, height)
+
     def draw(self):
+        self.fit_canvas()
         if self.data:
             render_dashboard(self.figure, self.data)
             self.canvas.draw_idle()
@@ -187,5 +209,5 @@ class DashboardPage(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить панель", f"statistics_{datetime.now():%Y%m%d_%H%M}.png",
                                               "PNG (*.png)")
         if path:
-            self.figure.savefig(path, facecolor=BG, dpi=130)
+            self.figure.savefig(path, facecolor=BG, dpi=200)  # чёткая картинка для отчёта
             QMessageBox.information(self, "Статистика", f"Панель сохранена: {Path(path).name}")
