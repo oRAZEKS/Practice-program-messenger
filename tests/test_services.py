@@ -176,3 +176,16 @@ def test_passwords():
 def test_invite_code():
     code = passwords.new_invite_code()
     assert len(code) == 10 and not set(code) & set("0O1I")
+
+
+def test_keyword_forms():
+    """Ключевое слово находится с окончаниями, в кавычках, через дефис, без учёта регистра и ё/е."""
+    from security_module.dlp import Rule, scan
+
+    rule = Rule(1, "Проект Альфа", "Коммерческая тайна", "проект альфа", False, None, "block")
+    for text in ("Проект «Альфа» стартует", "по проекту альфа", "ПРОЕКТ  АЛЬФА", "проекта Альфы", "проект-альфа"):
+        assert scan(text, [rule]), text
+    for text in ("проекция альфы", "альфа проект", "проектировщик альфа"):
+        assert not scan(text, [rule]), text
+    secret = Rule(2, "КТ", "Коммерческая тайна", "коммерческая тайна", False, None, "warn")
+    assert scan("сведения составляют коммерческую тайну", [secret])

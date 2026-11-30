@@ -9,6 +9,7 @@
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 # Приоритет действий: если сработало несколько правил, применяется самое строгое
 ACTION_PRIORITY = {"log": 1, "warn": 2, "block": 3}
@@ -84,6 +85,8 @@ def validate_pattern(pattern: str, is_regex: bool) -> str | None:
     """Проверяет шаблон нового правила. Возвращает текст ошибки или None."""
     if not pattern.strip():
         return "Шаблон не может быть пустым"
+    if not is_regex and not re.search(r"\w", pattern):
+        return "Ключевое слово должно содержать буквы или цифры"
     if is_regex:
         try:
             re.compile(pattern)
@@ -92,28 +95,64 @@ def validate_pattern(pattern: str, is_regex: bool) -> str | None:
     return None
 
 
+VOWEL_ENDINGS = set("аеёиоуыэюяйь")
+
+
+def normalize(text: str) -> str:
+    """Нижний регистр и ё → е. Длина строки не меняется, поэтому позиции совпадений сохраняются."""
+    return text.lower().replace("ё", "е")
+
+
+@lru_cache(maxsize=256)
+def keyword_regex(keyword: str) -> re.Pattern | None:
+    """Ключевое слово или фраза → регулярное выражение, устойчивое к оформлению текста.
+
+    - регистр и «ё/е» не важны;
+    - между словами фразы допускаются любые пробелы, кавычки, дефисы и знаки препинания:
+      «проект альфа» находит «Проект «Альфа»», «проект-альфа», «ПРОЕКТ  АЛЬФА»;
+    - слова находятся с падежными окончаниями: «проект альфа» находит «проекта Альфы», «по проекту альфа».
+      Окончание: 1–2 конечные гласные (и й, ь) отбрасываются, затем допускается до 3 любых букв.
+      Короткие слова (до 3 букв, например «ДСП») ищутся целиком.
+    """
+    words = re.findall(r"\w+", normalize(keyword))
+    if not words:
+        return None
+    parts = []
+    for w in words:
+        if len(w) <= 3:
+            parts.append(re.escape(w) + r"(?!\w)")
+        else:
+            stem = w
+            for _ in range(2):  # окончание из 1–2 гласных: «альф|а», «коммерческ|ая», «конфиденциальн|о»
+                if stem[-1] in VOWEL_ENDINGS and len(stem) > 4:
+                    stem = stem[:-1]
+            parts.append(re.escape(stem) + r"\w{0,3}(?!\w)")
+    return re.compile(r"(?<!\w)" + r"[\W_]+".join(parts))
+
+
 def scan(text: str, rules: list[Rule]) -> list[Finding]:
     """Проверяет текст по всем переданным (активным) правилам."""
     findings: list[Finding] = []
     if not text:
         return findings
-    lowered = text.lower()
+    normalized = normalize(text)
     for rule in rules:
         if rule.is_regex:
             try:
-                matches = [m.group(0) for m in re.finditer(rule.pattern, text)]
+                # регулярные выражения тоже без учёта регистра: «Паспорт» и «ПАСПОРТ» — одно и то же
+                matches = [m.group(0) for m in re.finditer(rule.pattern, text, re.IGNORECASE)]
             except re.error:
-                continue  # некорректное правило пропускается, а не роняет бота
+                continue  # некорректное правило пропускается, а не роняет программу
             check = VALIDATORS.get(rule.validator or "")
             if check:
                 matches = [m for m in matches if check(m)]
             if matches:
                 findings.append(Finding(rule, matches[0]))
         else:
-            # Ключевое слово ищется без учёта регистра
-            pos = lowered.find(rule.pattern.lower())
-            if pos >= 0:
-                findings.append(Finding(rule, text[pos:pos + len(rule.pattern)]))
+            rx = keyword_regex(rule.pattern)
+            m = rx.search(normalized) if rx else None
+            if m:
+                findings.append(Finding(rule, text[m.start():m.end()]))
     return findings
 
 

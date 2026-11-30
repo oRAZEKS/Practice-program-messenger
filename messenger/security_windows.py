@@ -409,7 +409,7 @@ class RuleDialog(QDialog):
         self.name = QLineEdit()
         self.category = QComboBox()
         self.category.addItems(CATEGORIES)
-        self.is_regex = QCheckBox("Регулярное выражение (иначе — ключевое слово без учёта регистра)")
+        self.is_regex = QCheckBox("Регулярное выражение (для специалистов)")
         self.pattern = QLineEdit(placeholderText="например: проект «Альфа» или \\bИНН\\s?\\d{12}\\b")
         self.action = QComboBox()
         for code, name in ACTION_RU.items():
@@ -420,6 +420,12 @@ class RuleDialog(QDialog):
         form.addRow("Название:", self.name)
         form.addRow("Категория:", self.category)
         form.addRow("Шаблон:", self.pattern)
+        hint = QLabel("Ключевое слово или фраза ищется без учёта регистра, с любыми окончаниями "
+                      "(«проект альфа» → «по проекту Альфа»), в кавычках и через дефис. "
+                      "Проверить правило можно кнопкой «Проверить текст».")
+        hint.setProperty("muted", True)
+        hint.setWordWrap(True)
+        form.addRow(hint)
         form.addRow(self.is_regex)
         form.addRow("Действие:", self.action)
         form.addRow(save)
