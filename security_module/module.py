@@ -12,7 +12,7 @@
 import mimetypes
 import platform
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from security_module import dlp
@@ -216,9 +216,12 @@ class SecurityModule:
         if target_id == self.user["id"]:
             raise ValidationError("Нельзя отправить сообщение самому себе")
 
-    def _register_findings(self, findings, message_id, source, action) -> None:
+    def _register_findings(self, findings, message_id, source, action, kind: str, target_id: int) -> None:
+        """Каждое срабатывание правила — запись о нарушении: кто, кому/в какую группу, что, какое действие."""
+        recipient, chat = (target_id, None) if kind == "u" else (None, target_id)
         for f in findings:
-            vid = self.repo.add_violation(self.user["id"], f.rule.id, message_id, source, f.masked, action)
+            vid = self.repo.add_violation(self.user["id"], f.rule.id, message_id, source, f.masked, action,
+                                          recipient, chat)
             self.repo.audit(self.user["id"], "dlp_violation", violation=vid, rule=f.rule.name, action=action)
 
     def send_text(self, kind: str, target_id: int, text: str, confirmed: bool = False) -> SendResult:
@@ -233,7 +236,7 @@ class SecurityModule:
         findings = dlp.scan(text, self.repo.active_rules())
         action = dlp.strongest_action(findings)
         if action == "block":
-            self._register_findings(findings, None, "text", "block")
+            self._register_findings(findings, None, "text", "block", kind, target_id)
             return SendResult(
                 "blocked",
                 findings=findings,
@@ -249,7 +252,7 @@ class SecurityModule:
             "warned" if action == "warn" else "clean",
         )
         if findings:
-            self._register_findings(findings, msg_id, "text", action)
+            self._register_findings(findings, msg_id, "text", action, kind, target_id)
         self.repo.audit(user["id"], "message_sent", message=msg_id, to=f"{kind}:{target_id}")
         return SendResult("sent", message_id=msg_id, findings=findings)
 
@@ -272,7 +275,7 @@ class SecurityModule:
         if not result.checked and action != "block":
             action = "warn"  # повреждённый файл отправляется только с подтверждением
         if action == "block":
-            self._register_findings(findings, None, "file", "block")
+            self._register_findings(findings, None, "file", "block", kind, target_id)
             return SendResult(
                 "blocked",
                 findings=findings,
@@ -290,7 +293,7 @@ class SecurityModule:
         )
         self.repo.save_file(msg_id, file.name, mimetypes.guess_type(file.name)[0], data, result.checked)
         if findings:
-            self._register_findings(findings, msg_id, "file", action)
+            self._register_findings(findings, msg_id, "file", action, kind, target_id)
         self.repo.audit(user["id"], "file_sent", message=msg_id, name=file.name, size=len(data))
         return SendResult("sent", message_id=msg_id, findings=findings)
 
@@ -315,7 +318,8 @@ class SecurityModule:
         if msg["sender_id"] == user["id"]:
             raise ValidationError("Нельзя пожаловаться на собственное сообщение")
         vid = self.repo.add_violation(
-            msg["sender_id"], None, msg["id"], "complaint", f"Жалоба от {user['login']}", "log"
+            msg["sender_id"], None, msg["id"], "complaint", f"Жалоба от {user['login']}", "log",
+            msg["recipient_id"], msg["chat_id"], user["id"],
         )
         self.repo.audit(user["id"], "complaint", message=msg["id"], violation=vid)
         return vid
@@ -483,6 +487,24 @@ class SecurityModule:
     def violations(self, since_id: int = 0, touch: bool = True) -> list[dict]:
         self.require("audit.view", touch=touch)
         return self.repo.violations(since_id)
+
+    def search_violations(self, who: str = "", start: date | None = None, end: date | None = None,
+                          category: str = "", action: str = "", source: str = "",
+                          without_incident: bool = False) -> list[dict]:
+        """Страница «Нарушения»: поиск с фильтрами для разбора, кто и что нарушил."""
+        user = self.require("audit.view")
+        end = end or date.today()
+        start = start or end - timedelta(days=30)
+        if start > end:
+            raise ValidationError("Начало периода позже окончания")
+        rows = self.repo.search_violations(who.strip() or None, start, end, category or None, action or None,
+                                           source or None, without_incident)
+        self.repo.audit(user["id"], "violations_viewed", who=who.strip(), start=str(start), end=str(end))
+        return rows
+
+    def violators(self, start: date, end: date) -> list[dict]:
+        self.require("audit.view")
+        return self.repo.violators(start, end)
 
     def last_violation_id(self) -> int:
         return self.repo.max_violation_id()

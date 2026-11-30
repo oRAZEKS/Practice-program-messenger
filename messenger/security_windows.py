@@ -75,6 +75,7 @@ class SecurityConsole(QDialog):
 
         nav = QGridLayout()
         items = [
+            ("⚠ Нарушения", lambda: self.open_violations()),
             ("🛡 DLP-правила", lambda: RulesWindow(module, self).exec()),
             ("📜 Журнал аудита", lambda: AuditWindow(module, self).exec()),
             ("🚨 Инциденты", lambda: IncidentsWindow(module, self).exec()),
@@ -87,15 +88,19 @@ class SecurityConsole(QDialog):
             nav.addWidget(btn, 0, i)
 
         self.table = make_table(
-            ["Время", "Сотрудник", "Правило", "Категория", "Источник", "Фрагмент", "Действие", "Инцидент"]
+            ["Время", "Сотрудник", "Кому", "Правило", "Источник", "Фрагмент", "Действие", "Инцидент"]
         )
         create = QPushButton("Создать инцидент по выбранному нарушению")
         create.clicked.connect(lambda: self.create_incident())
+        all_btn = QPushButton("Все нарушения и поиск…")
+        all_btn.setProperty("secondary", True)
+        all_btn.clicked.connect(lambda: self.open_violations())
         refresh = QPushButton("Обновить")
         refresh.setProperty("secondary", True)
         refresh.clicked.connect(lambda: self.reload())
         bottom = QHBoxLayout()
         bottom.addWidget(create)
+        bottom.addWidget(all_btn)
         bottom.addStretch()
         bottom.addWidget(refresh)
 
@@ -103,7 +108,7 @@ class SecurityConsole(QDialog):
         layout.addWidget(title)
         layout.addLayout(self.stats)
         layout.addLayout(nav)
-        layout.addWidget(QLabel("<b>Последние нарушения</b>"))
+        layout.addWidget(QLabel("<b>Последние 10 нарушений</b> (полный список с поиском — «⚠ Нарушения»)"))
         layout.addWidget(self.table)
         layout.addLayout(bottom)
         self.reload()
@@ -113,24 +118,13 @@ class SecurityConsole(QDialog):
         d = self.module.dashboard()
         for key, label in self.stat_labels.items():
             label.setText(str(d[key]))
-        rows = self.module.violations()
-        fill_table(
-            self.table,
-            [
-                [
-                    v["created_at"],
-                    v["full_name"],
-                    v["rule_name"] or "Жалоба",
-                    v["category"] or "—",
-                    SOURCE_RU.get(v["source"], v["source"]),
-                    v["fragment_mask"],
-                    ACTION_RU.get(v["action_taken"], v["action_taken"]),
-                    f"№{v['incident_id']}" if v["incident_id"] else "",
-                ]
-                for v in rows
-            ],
-            [v["id"] for v in rows],
-        )
+        rows = self.module.violations()[:10]
+        cells = [violation_cells(v) for v in rows]
+        fill_table(self.table, [c[:5] + c[6:] for c in cells], [v["id"] for v in rows])  # без категории
+
+    def open_violations(self):
+        ViolationsWindow(self.module, self).exec()
+        self.reload()
 
     @guard
     def create_incident(self):
@@ -141,6 +135,165 @@ class SecurityConsole(QDialog):
         iid = self.module.incident_from_violation(vid)
         self.reload()
         IncidentsWindow(self.module, self, select=iid).exec()
+
+
+def violation_cells(v: dict) -> list:
+    """Строка таблицы нарушений: кто, кому, что нарушил, какое действие, кто ведёт инцидент."""
+    if v["incident_id"]:
+        incident = f"№{v['incident_id']} — {STATUS_RU.get(v['incident_status'], v['incident_status'])}"
+        if v["incident_author"]:
+            incident += f" ({v['incident_author']})"
+    else:
+        incident = ""
+    rule = v["rule_name"] or (f"Жалоба от {v['reporter']}" if v["reporter"] else "Жалоба")
+    return [
+        v["created_at"],
+        f"{v['full_name']} ({v['login']})",
+        v["target"] or "—",
+        rule,
+        SOURCE_RU.get(v["source"], v["source"]),
+        v["category"] or "—",
+        v["fragment_mask"],
+        ACTION_RU.get(v["action_taken"], v["action_taken"]),
+        incident,
+    ]
+
+
+class ViolationsPage(QWidget):
+    """Форма 12.1. Нарушения: поиск по сотруднику и периоду, сводка «кто сколько нарушил», переход к инциденту.
+
+    Страница встраивается во вкладку «Безопасность» главного окна и в отдельное окно из консоли.
+    load=False — данные загружаются при первом открытии вкладки, а не при входе в программу.
+    """
+
+    def __init__(self, module: SecurityModule, parent=None, load: bool = True):
+        super().__init__(parent)
+        self.module = module
+        self.who = QLineEdit(placeholderText="Сотрудник: логин или часть ФИО")
+        self.start = date_edit(date.today() - timedelta(days=30))
+        self.end = date_edit(date.today())
+        self.category = QComboBox()
+        self.category.addItem("Все категории", "")
+        for c in CATEGORIES:
+            self.category.addItem(c, c)
+        self.action = QComboBox()
+        self.action.addItem("Любое действие", "")
+        for code, name in ACTION_RU.items():
+            self.action.addItem(name, code)
+        self.source = QComboBox()
+        self.source.addItem("Любой источник", "")
+        for code, name in SOURCE_RU.items():
+            self.source.addItem(name, code)
+        self.no_incident = QCheckBox("Только без инцидента")
+        apply = QPushButton("Найти")
+        apply.clicked.connect(lambda: self.reload())
+        reset = QPushButton("Сбросить")
+        reset.setProperty("secondary", True)
+        reset.clicked.connect(lambda: self.reset())
+        self.who.returnPressed.connect(lambda: self.reload())
+        f1 = QHBoxLayout()
+        for w in (self.who, QLabel("С:"), self.start, QLabel("по:"), self.end):
+            f1.addWidget(w)
+        f2 = QHBoxLayout()
+        for w in (self.category, self.action, self.source, self.no_incident):
+            f2.addWidget(w)
+        f2.addStretch()
+        f2.addWidget(apply)
+        f2.addWidget(reset)
+
+        self.table = make_table(
+            ["Время", "Сотрудник", "Кому", "Правило", "Источник", "Категория", "Фрагмент", "Действие", "Инцидент"]
+        )
+        self.table.itemDoubleClicked.connect(lambda _: self.open_incident())
+        self.people = make_table(["Сотрудник", "Всего", "Заблок.", "Жалоб", "Последнее"])
+        self.people.itemDoubleClicked.connect(lambda _: self.filter_person())
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        rv.addWidget(QLabel("<b>По сотрудникам за период</b><br>двойной щелчок — показать его нарушения"))
+        rv.addWidget(self.people)
+        splitter = QSplitter()
+        splitter.addWidget(self.table)
+        splitter.addWidget(right)
+        splitter.setSizes([850, 350])
+
+        create = QPushButton("Создать / открыть инцидент")
+        create.clicked.connect(lambda: self.open_incident())
+        self.total = QLabel("")
+        bottom = QHBoxLayout()
+        bottom.addWidget(create)
+        bottom.addStretch()
+        bottom.addWidget(self.total)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(f1)
+        layout.addLayout(f2)
+        layout.addWidget(splitter, 1)
+        layout.addWidget(QLabel("Фрагменты замаскированы: сами сведения ограниченного доступа не показываются. "
+                                "Двойной щелчок по нарушению — инцидент по нему."))
+        layout.addLayout(bottom)
+        self.logins: dict[int, str] = {}
+        if load:
+            self.reload()
+
+    def reset(self):
+        self.who.clear()
+        self.start.setDate(QDate.currentDate().addDays(-30))
+        self.end.setDate(QDate.currentDate())
+        for combo in (self.category, self.action, self.source):
+            combo.setCurrentIndex(0)
+        self.no_incident.setChecked(False)
+        self.reload()
+
+    @guard
+    def reload(self):
+        start, end = self.start.date().toPython(), self.end.date().toPython()
+        rows = self.module.search_violations(
+            self.who.text(), start, end, self.category.currentData(), self.action.currentData(),
+            self.source.currentData(), self.no_incident.isChecked(),
+        )
+        fill_table(self.table, [violation_cells(v) for v in rows], [v["id"] for v in rows])
+        people = self.module.violators(start, end)
+        self.logins = {i: p["login"] for i, p in enumerate(people)}
+        fill_table(
+            self.people,
+            [[f"{p['full_name']} ({p['login']})", p["total"], p["blocked"], p["complaints"], p["last_at"]]
+             for p in people],
+            list(self.logins),
+        )
+        self.total.setText(f"Найдено нарушений: {len(rows)}")
+
+    def filter_person(self):
+        key = selected_key(self.people)
+        if key is not None:
+            self.who.setText(self.logins[key])
+            self.reload()
+
+    @guard
+    def open_incident(self):
+        vid = selected_key(self.table)
+        if vid is None:
+            QMessageBox.information(self, "Инцидент", "Выберите нарушение в таблице")
+            return
+        iid = self.module.incident_from_violation(vid)
+        IncidentsWindow(self.module, self, select=iid).exec()
+        self.reload()
+
+
+class PageDialog(QDialog):
+    """Отдельное окно со страницей (используется консолью безопасности)."""
+
+    def __init__(self, page: QWidget, title: str, width: int, height: int, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(width, height)
+        self.page = page
+        layout = QVBoxLayout(self)
+        layout.addWidget(page)
+
+
+def ViolationsWindow(module: SecurityModule, parent=None) -> PageDialog:  # noqa: N802 — окно по образцу классов
+    return PageDialog(ViolationsPage(module), "Нарушения", 1200, 620, parent)
 
 
 class RulesWindow(QDialog):
@@ -298,15 +451,13 @@ class CheckTextDialog(QDialog):
         self.result.setHtml(f"<ul>{rows}</ul><p>Итоговое действие: <b>{ACTION_RU[strongest_action(findings)]}</b></p>")
 
 
-class AuditWindow(QDialog):
+class AuditPage(QWidget):
     """Форма 16. Журнал аудита с фильтрами, постраничным просмотром и выгрузкой в Excel."""
 
-    def __init__(self, module: SecurityModule, parent=None):
+    def __init__(self, module: SecurityModule, parent=None, load: bool = True):
         super().__init__(parent)
         self.module = module
         self.page = 0
-        self.setWindowTitle("Журнал аудита")
-        self.resize(940, 560)
         self.login = QLineEdit(placeholderText="Логин (необязательно)")
         self.use_day = QCheckBox("За дату:")
         self.day = date_edit(date.today())
@@ -338,7 +489,8 @@ class AuditWindow(QDialog):
         layout.addLayout(filters)
         layout.addWidget(self.table)
         layout.addLayout(nav)
-        self.reload()
+        if load:
+            self.reload()
 
     def _filters(self):
         return (
@@ -379,6 +531,10 @@ class AuditWindow(QDialog):
         if path:
             Path(path).write_bytes(self.module.export_audit(*self._filters()))
             QMessageBox.information(self, "Журнал", f"Журнал сохранён: {path}")
+
+
+def AuditWindow(module: SecurityModule, parent=None) -> PageDialog:  # noqa: N802
+    return PageDialog(AuditPage(module), "Журнал аудита", 940, 560, parent)
 
 
 class IncidentsWindow(QDialog):

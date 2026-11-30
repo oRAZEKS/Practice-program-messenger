@@ -17,11 +17,13 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from messenger.common import ask_yes, fmt, guard
+from messenger.security_windows import AuditPage, IncidentsWindow, RulesWindow, StatsWindow, ViolationsPage
 from security_module.constants import APP_NAME, APP_VERSION, ROLE_RU
 from security_module.module import SecurityModule
 
@@ -125,7 +127,16 @@ class MainWindow(QMainWindow):
         central = QWidget()
         cv = QVBoxLayout(central)
         cv.addLayout(top)
-        cv.addWidget(splitter, 1)
+        self.tabs: QTabWidget | None = None
+        if module.has("audit.view"):
+            # Специалисту по ИБ нарушения и журнал аудита доступны сразу — отдельной вкладкой главного окна
+            self.tabs = QTabWidget()
+            self.tabs.addTab(splitter, "💬 Переписка")
+            self.tabs.addTab(self._build_security_tab(), "🛡 Безопасность")
+            self.tabs.currentChanged.connect(lambda i: self.security_tab_opened() if i == 1 else None)
+            cv.addWidget(self.tabs, 1)
+        else:
+            cv.addWidget(splitter, 1)
         self.setCentralWidget(central)
         self.set_input_enabled(False)
 
@@ -176,10 +187,51 @@ class MainWindow(QMainWindow):
         menu.addAction(action)
         return action
 
-    def open_console(self):
+    def _build_security_tab(self) -> QWidget:
+        """Вкладка специалиста по ИБ: нарушения и журнал аудита + быстрый переход к остальным функциям."""
+        m = self.module
+        quick = QHBoxLayout()
+        for text, slot in (
+            ("🚨 Инциденты", lambda: IncidentsWindow(m, self).exec()),
+            ("🛡 DLP-правила", lambda: RulesWindow(m, self).exec()),
+            ("📈 Статистика", lambda: StatsWindow(m, self).exec()),
+            ("📊 Отчёты", lambda: self.app.open_reports(self)),
+            ("Консоль безопасности…", lambda: self.open_console()),
+        ):
+            btn = QPushButton(text)
+            btn.setProperty("secondary", True)
+            btn.clicked.connect(slot)
+            quick.addWidget(btn)
+        quick.addStretch()
+        self.violations_page = ViolationsPage(m, load=False)
+        self.audit_page = AuditPage(m, load=False)
+        self.security_pages = QTabWidget()
+        self.security_pages.addTab(self.violations_page, "⚠ Нарушения")
+        self.security_pages.addTab(self.audit_page, "📜 Журнал аудита")
+        self.security_pages.currentChanged.connect(lambda _: self.security_tab_opened())
+        tab = QWidget()
+        tv = QVBoxLayout(tab)
+        tv.addLayout(quick)
+        tv.addWidget(self.security_pages, 1)
+        return tab
+
+    def security_tab_opened(self):
+        """Данные вкладки загружаются при её открытии; счётчик новых нарушений сбрасывается."""
+        if self.security_pages.currentWidget() is self.violations_page:
+            self.violations_page.reload()
+            self.reset_violation_counter()
+        else:
+            self.audit_page.reload(reset=True)
+
+    def reset_violation_counter(self):
         self.new_violations = 0
         self.console_action.setText("Консоль безопасности")
         self.status.setText("")
+        if self.tabs:
+            self.tabs.setTabText(1, "🛡 Безопасность")
+
+    def open_console(self):
+        self.reset_violation_counter()
         self.app.open_security_console(self)
 
     # ------------------------------------------------------------------ собеседники
@@ -284,6 +336,11 @@ class MainWindow(QMainWindow):
             self.status.setText(f"⚠ Новых нарушений: {self.new_violations}")
             self.status.setStyleSheet("color: #C00000; font-weight: bold;")
             self.console_action.setText(f"Консоль безопасности ({self.new_violations})")
+            if self.tabs:
+                self.tabs.setTabText(1, f"🛡 Безопасность ({self.new_violations})")
+                if self.tabs.currentIndex() == 1 and self.security_pages.currentWidget() is self.violations_page:
+                    self.violations_page.reload()  # страница открыта — новое нарушение появляется в ней сразу
+                    self.reset_violation_counter()
             self.statusBar().showMessage(f"Нарушение: {v['rule_name'] or 'жалоба'} — {v['full_name']}", 15000)
 
     # ------------------------------------------------------------------ отправка

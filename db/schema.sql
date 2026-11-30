@@ -137,6 +137,9 @@ CREATE TABLE IF NOT EXISTS dlp_violations (
     source         VARCHAR(16) NOT NULL,            -- text / file / complaint
     fragment_mask  VARCHAR(255),                    -- замаскированный фрагмент (без раскрытия данных)
     action_taken   VARCHAR(16) NOT NULL,
+    recipient_id   INT REFERENCES users(id) ON DELETE SET NULL,  -- кому отправлялось (личная переписка)
+    chat_id        INT REFERENCES chats(id) ON DELETE SET NULL,  -- в какую группу отправлялось
+    reported_by    INT REFERENCES users(id) ON DELETE SET NULL,  -- кто пожаловался (для жалоб)
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -193,12 +196,16 @@ CREATE TABLE IF NOT EXISTS reports (
 -- Обновление БД, созданной предыдущей версией (повторный запуск --init-db безопасен)
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;
 ALTER TABLE chat_members ADD COLUMN IF NOT EXISTS last_read_id INT NOT NULL DEFAULT 0;
+ALTER TABLE dlp_violations ADD COLUMN IF NOT EXISTS recipient_id INT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE dlp_violations ADD COLUMN IF NOT EXISTS chat_id INT REFERENCES chats(id) ON DELETE SET NULL;
+ALTER TABLE dlp_violations ADD COLUMN IF NOT EXISTS reported_by INT REFERENCES users(id) ON DELETE SET NULL;
 
 -- Индексы для частых выборок
 CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(recipient_id, sender_id) WHERE read_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_audit_created      ON audit_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_user         ON audit_log(user_id);
+CREATE INDEX IF NOT EXISTS idx_violations_user ON dlp_violations(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_violations_created ON dlp_violations(created_at DESC);
 
 -- Журнал аудита нельзя изменить или удалить: триггер запрещает UPDATE и DELETE

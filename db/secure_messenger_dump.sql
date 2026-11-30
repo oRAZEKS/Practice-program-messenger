@@ -6,7 +6,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict YT8Tajt7Khk97AJ8bOleV7T1s2vZvTQWkYdPj8KHS5iYNP7TueUniWx94AbEPck
+\restrict QqccfcCgd9CPjLU887Zxiv66MKHwhof5RHAMfNmgz8w8yrbXzaTft3O8645AxB7
 
 -- Dumped from database version 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
 -- Dumped by pg_dump version 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
@@ -199,6 +199,9 @@ CREATE TABLE public.dlp_violations (
     source character varying(16) NOT NULL,
     fragment_mask character varying(255),
     action_taken character varying(16) NOT NULL,
+    recipient_id integer,
+    chat_id integer,
+    reported_by integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
@@ -731,7 +734,7 @@ COPY public.chat_members (chat_id, user_id, joined_at, last_read_id) FROM stdin;
 --
 
 COPY public.chats (id, title, created_by, created_at) FROM stdin;
-1	Общий	\N	2026-11-29 22:36:45.257815+03
+1	Общий	\N	2026-11-30 22:01:56.972103+03
 \.
 
 
@@ -740,17 +743,17 @@ COPY public.chats (id, title, created_by, created_at) FROM stdin;
 --
 
 COPY public.dlp_rules (id, name, category, pattern, is_regex, validator, action, is_active, created_by, created_at) FROM stdin;
-1	Паспорт РФ	ПДн	\\b\\d{2}\\s?\\d{2}\\s\\d{6}\\b|(?i:паспорт)\\D{0,20}\\d{4}\\s?\\d{6}	t	\N	block	t	\N	2026-11-29 22:36:45.256285+03
-2	Возможный номер паспорта (10 цифр подряд)	ПДн	(?<![\\d+])\\d{10}(?!\\d)	t	\N	warn	t	\N	2026-11-29 22:36:45.256285+03
-3	СНИЛС	ПДн	\\b\\d{3}-\\d{3}-\\d{3}[\\s-]\\d{2}\\b	t	snils	block	t	\N	2026-11-29 22:36:45.256285+03
-4	Номер банковской карты	ПДн	\\b(?:\\d[ -]?){15,18}\\d\\b	t	luhn	block	t	\N	2026-11-29 22:36:45.256285+03
-5	Номер телефона	ПДн	(?:\\+7|\\b8)[\\s(-]*\\d{3}[\\s)-]*\\d{3}[\\s-]*\\d{2}[\\s-]*\\d{2}\\b	t	\N	warn	t	\N	2026-11-29 22:36:45.256285+03
-6	Пароль в открытом виде	Учётные данные	(?i)(?:парол[ьяе]|password|pwd)\\s*[:=-]\\s*\\S+	t	\N	block	t	\N	2026-11-29 22:36:45.256285+03
-7	Токен / API-ключ	Учётные данные	(?i)(?:api[_-]?key|token|secret)\\s*[:=]\\s*\\S{8,}	t	\N	block	t	\N	2026-11-29 22:36:45.256285+03
-8	Закрытый ключ	Учётные данные	-----BEGIN [A-Z ]*PRIVATE KEY-----	t	\N	block	t	\N	2026-11-29 22:36:45.256285+03
-9	Гриф «Конфиденциально»	Коммерческая тайна	конфиденциально	f	\N	warn	t	\N	2026-11-29 22:36:45.256285+03
-10	Гриф «Коммерческая тайна»	Коммерческая тайна	коммерческая тайна	f	\N	warn	t	\N	2026-11-29 22:36:45.256285+03
-11	Адрес электронной почты	ПДн	[\\w.+-]+@[\\w-]+\\.[\\w.]+	t	\N	log	t	\N	2026-11-29 22:36:45.256285+03
+1	Паспорт РФ	ПДн	\\b\\d{2}\\s?\\d{2}\\s\\d{6}\\b|(?i:паспорт)\\D{0,20}\\d{4}\\s?\\d{6}	t	\N	block	t	\N	2026-11-30 22:01:56.971072+03
+2	Возможный номер паспорта (10 цифр подряд)	ПДн	(?<![\\d+])\\d{10}(?!\\d)	t	\N	warn	t	\N	2026-11-30 22:01:56.971072+03
+3	СНИЛС	ПДн	\\b\\d{3}-\\d{3}-\\d{3}[\\s-]\\d{2}\\b	t	snils	block	t	\N	2026-11-30 22:01:56.971072+03
+4	Номер банковской карты	ПДн	\\b(?:\\d[ -]?){15,18}\\d\\b	t	luhn	block	t	\N	2026-11-30 22:01:56.971072+03
+5	Номер телефона	ПДн	(?:\\+7|\\b8)[\\s(-]*\\d{3}[\\s)-]*\\d{3}[\\s-]*\\d{2}[\\s-]*\\d{2}\\b	t	\N	warn	t	\N	2026-11-30 22:01:56.971072+03
+6	Пароль в открытом виде	Учётные данные	(?i)(?:парол[ьяе]|password|pwd)\\s*[:=-]\\s*\\S+	t	\N	block	t	\N	2026-11-30 22:01:56.971072+03
+7	Токен / API-ключ	Учётные данные	(?i)(?:api[_-]?key|token|secret)\\s*[:=]\\s*\\S{8,}	t	\N	block	t	\N	2026-11-30 22:01:56.971072+03
+8	Закрытый ключ	Учётные данные	-----BEGIN [A-Z ]*PRIVATE KEY-----	t	\N	block	t	\N	2026-11-30 22:01:56.971072+03
+9	Гриф «Конфиденциально»	Коммерческая тайна	конфиденциально	f	\N	warn	t	\N	2026-11-30 22:01:56.971072+03
+10	Гриф «Коммерческая тайна»	Коммерческая тайна	коммерческая тайна	f	\N	warn	t	\N	2026-11-30 22:01:56.971072+03
+11	Адрес электронной почты	ПДн	[\\w.+-]+@[\\w-]+\\.[\\w.]+	t	\N	log	t	\N	2026-11-30 22:01:56.971072+03
 \.
 
 
@@ -758,7 +761,7 @@ COPY public.dlp_rules (id, name, category, pattern, is_regex, validator, action,
 -- Data for Name: dlp_violations; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.dlp_violations (id, user_id, rule_id, message_id, source, fragment_mask, action_taken, created_at) FROM stdin;
+COPY public.dlp_violations (id, user_id, rule_id, message_id, source, fragment_mask, action_taken, recipient_id, chat_id, reported_by, created_at) FROM stdin;
 \.
 
 
@@ -872,14 +875,14 @@ COPY public.roles (id, code, name) FROM stdin;
 --
 
 COPY public.security_settings (key, value, description, updated_by, updated_at) FROM stdin;
-max_login_attempts	5	Число неудачных попыток ввода пароля до блокировки	\N	2026-11-29 22:36:45.255388+03
-lockout_minutes	15	Длительность блокировки входа, мин	\N	2026-11-29 22:36:45.255388+03
-session_timeout_min	30	Таймаут бездействия сессии, мин	\N	2026-11-29 22:36:45.255388+03
-max_file_mb	20	Максимальный размер файла, МБ	\N	2026-11-29 22:36:45.255388+03
-forbidden_ext	.exe,.bat,.cmd,.js,.vbs,.ps1,.scr,.msi,.jar	Запрещённые расширения файлов	\N	2026-11-29 22:36:45.255388+03
-notify_security	1	Уведомлять специалистов по ИБ о нарушениях (1/0)	\N	2026-11-29 22:36:45.255388+03
-min_password_length	8	Минимальная длина пароля	\N	2026-11-29 22:36:45.255388+03
-invite_ttl_hours	72	Срок действия инвайт-кода, ч	\N	2026-11-29 22:36:45.255388+03
+max_login_attempts	5	Число неудачных попыток ввода пароля до блокировки	\N	2026-11-30 22:01:56.970571+03
+lockout_minutes	15	Длительность блокировки входа, мин	\N	2026-11-30 22:01:56.970571+03
+session_timeout_min	30	Таймаут бездействия сессии, мин	\N	2026-11-30 22:01:56.970571+03
+max_file_mb	20	Максимальный размер файла, МБ	\N	2026-11-30 22:01:56.970571+03
+forbidden_ext	.exe,.bat,.cmd,.js,.vbs,.ps1,.scr,.msi,.jar	Запрещённые расширения файлов	\N	2026-11-30 22:01:56.970571+03
+notify_security	1	Уведомлять специалистов по ИБ о нарушениях (1/0)	\N	2026-11-30 22:01:56.970571+03
+min_password_length	8	Минимальная длина пароля	\N	2026-11-30 22:01:56.970571+03
+invite_ttl_hours	72	Срок действия инвайт-кода, ч	\N	2026-11-30 22:01:56.970571+03
 \.
 
 
@@ -1224,6 +1227,13 @@ CREATE INDEX idx_violations_created ON public.dlp_violations USING btree (create
 
 
 --
+-- Name: idx_violations_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_violations_user ON public.dlp_violations USING btree (user_id, created_at DESC);
+
+
+--
 -- Name: audit_log trg_audit_readonly; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -1271,11 +1281,35 @@ ALTER TABLE ONLY public.dlp_rules
 
 
 --
+-- Name: dlp_violations dlp_violations_chat_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dlp_violations
+    ADD CONSTRAINT dlp_violations_chat_id_fkey FOREIGN KEY (chat_id) REFERENCES public.chats(id) ON DELETE SET NULL;
+
+
+--
 -- Name: dlp_violations dlp_violations_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.dlp_violations
     ADD CONSTRAINT dlp_violations_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: dlp_violations dlp_violations_recipient_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dlp_violations
+    ADD CONSTRAINT dlp_violations_recipient_id_fkey FOREIGN KEY (recipient_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: dlp_violations dlp_violations_reported_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dlp_violations
+    ADD CONSTRAINT dlp_violations_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 
 --
@@ -1434,5 +1468,5 @@ ALTER TABLE ONLY public.users
 -- PostgreSQL database dump complete
 --
 
-\unrestrict YT8Tajt7Khk97AJ8bOleV7T1s2vZvTQWkYdPj8KHS5iYNP7TueUniWx94AbEPck
+\unrestrict QqccfcCgd9CPjLU887Zxiv66MKHwhof5RHAMfNmgz8w8yrbXzaTft3O8645AxB7
 

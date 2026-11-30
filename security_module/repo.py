@@ -359,7 +359,8 @@ class Repo:
     def message_for_user(self, message_id: int, user_id: int) -> dict | None:
         """Сообщение, если у пользователя есть к нему доступ (участник переписки)."""
         return self.db.fetchrow(
-            """SELECT m.id, m.sender_id, u.login AS sender_login FROM messages m JOIN users u ON u.id = m.sender_id
+            """SELECT m.id, m.sender_id, m.recipient_id, m.chat_id, u.login AS sender_login
+               FROM messages m JOIN users u ON u.id = m.sender_id
                WHERE m.id = $1 AND (m.recipient_id = $2 OR m.sender_id = $2 OR
                      m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = $2))""",
             message_id,
@@ -428,26 +429,54 @@ class Repo:
     def set_rule_action(self, rule_id: int, action: str) -> None:
         self.db.execute("UPDATE dlp_rules SET action = $2 WHERE id = $1", rule_id, action)
 
-    def add_violation(self, user_id, rule_id, message_id, source, fragment_mask, action) -> int:
+    def add_violation(self, user_id, rule_id, message_id, source, fragment_mask, action,
+                      recipient_id=None, chat_id=None, reported_by=None) -> int:
         return self.db.fetchval(
-            "INSERT INTO dlp_violations (user_id, rule_id, message_id, source, fragment_mask, action_taken) "
-            "VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-            user_id,
-            rule_id,
-            message_id,
-            source,
-            fragment_mask,
-            action,
+            "INSERT INTO dlp_violations (user_id, rule_id, message_id, source, fragment_mask, action_taken, "
+            "recipient_id, chat_id, reported_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+            user_id, rule_id, message_id, source, fragment_mask, action, recipient_id, chat_id, reported_by,
         )
 
+    VIOLATION_SQL = """SELECT v.*, u.full_name, u.login, r.name AS rule_name, r.category,
+                              COALESCE(ru.full_name, '#' || c.title) AS target, rp.login AS reporter,
+                              i.id AS incident_id, i.status AS incident_status, ia.full_name AS incident_author
+                       FROM dlp_violations v JOIN users u ON u.id = v.user_id
+                       LEFT JOIN dlp_rules r ON r.id = v.rule_id
+                       LEFT JOIN users ru ON ru.id = v.recipient_id
+                       LEFT JOIN chats c ON c.id = v.chat_id
+                       LEFT JOIN users rp ON rp.id = v.reported_by
+                       LEFT JOIN incidents i ON i.violation_id = v.id
+                       LEFT JOIN users ia ON ia.id = i.created_by"""
+
     def violations(self, since_id: int = 0, limit: int = 200) -> list[dict]:
+        return self.db.fetch(self.VIOLATION_SQL + " WHERE v.id > $1 ORDER BY v.id DESC LIMIT $2", since_id, limit)
+
+    def search_violations(self, who: str | None, start, end, category: str | None, action: str | None,
+                          source: str | None, without_incident: bool, limit: int = 1000) -> list[dict]:
+        """Нарушения с фильтрами: сотрудник (логин или часть ФИО), период, категория, действие, источник."""
         return self.db.fetch(
-            """SELECT v.*, u.full_name, u.login, r.name AS rule_name, r.category,
-                      (SELECT i.id FROM incidents i WHERE i.violation_id = v.id) AS incident_id
-               FROM dlp_violations v JOIN users u ON u.id = v.user_id LEFT JOIN dlp_rules r ON r.id = v.rule_id
-               WHERE v.id > $1 ORDER BY v.id DESC LIMIT $2""",
-            since_id,
-            limit,
+            self.VIOLATION_SQL + """
+               WHERE ($1::text IS NULL OR u.login ILIKE $1 OR u.full_name ILIKE '%' || $1 || '%')
+                 AND v.created_at >= $2::date AND v.created_at < $3::date + 1
+                 AND ($4::text IS NULL OR r.category = $4)
+                 AND ($5::text IS NULL OR v.action_taken = $5)
+                 AND ($6::text IS NULL OR v.source = $6)
+                 AND (NOT $7::boolean OR i.id IS NULL)
+               ORDER BY v.id DESC LIMIT $8""",
+            who, start, end, category, action, source, without_incident, limit,
+        )
+
+    def violators(self, start, end) -> list[dict]:
+        """Сводка по сотрудникам за период: сколько нарушений, сколько заблокировано, когда последнее."""
+        return self.db.fetch(
+            """SELECT u.login, u.full_name, count(*) AS total,
+                      count(*) FILTER (WHERE v.action_taken = 'block') AS blocked,
+                      count(*) FILTER (WHERE v.source = 'complaint') AS complaints,
+                      max(v.created_at) AS last_at
+               FROM dlp_violations v JOIN users u ON u.id = v.user_id
+               WHERE v.created_at >= $1::date AND v.created_at < $2::date + 1
+               GROUP BY u.login, u.full_name ORDER BY total DESC, last_at DESC""",
+            start, end,
         )
 
     def violation(self, violation_id: int) -> dict | None:
