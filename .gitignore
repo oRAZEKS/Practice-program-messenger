@@ -1,0 +1,21 @@
+# Секреты и локальные настройки
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Логи и сборка
+logs/
+build/
+dist/
+*.spec
+
+# IDE
+.idea/
+.vscode/
+.DS_Store

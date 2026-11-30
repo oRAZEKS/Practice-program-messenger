@@ -1,0 +1,11 @@
+# Прямые зависимости проекта. Обновление до последних стабильных версий:
+#   pip install -U -r requirements.in && pip freeze > requirements.txt
+PySide6
+psycopg[binary]
+cryptography
+python-docx
+openpyxl
+pypdf
+matplotlib
+python-dotenv
+pytest
