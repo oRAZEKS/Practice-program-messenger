@@ -45,6 +45,11 @@ class ValidationError(SecurityError):
     pass
 
 
+# Шаги графиков панели «Статистика» и их длина в секундах (месяц — в среднем)
+BUCKET_SECONDS = {"minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30.44 * 86400}
+MAX_POINTS = 1500
+
+
 @dataclass
 class SendResult:
     """Результат попытки отправки: sent — отправлено, blocked — запрещено, warn — нужно подтверждение."""
@@ -568,12 +573,28 @@ class SecurityModule:
         self.require("audit.view")
         return self.repo.dashboard()
 
-    def dashboard_stats(self, start: datetime, end: datetime, touch: bool = True) -> dict:
-        """Панель мониторинга «Статистика»: шаг ряда — час для периода до 2 суток, иначе сутки."""
+    def dashboard_stats(self, start: datetime, end: datetime, touch: bool = True, bucket: str = "auto") -> dict:
+        """Панель мониторинга «Статистика».
+
+        bucket — шаг временных рядов: minute / hour / day / week / month или auto (по длине периода:
+        до 3 часов — минута, до 2 суток — час, до 4 месяцев — день, больше — месяц).
+        """
         self.require("audit.view", touch=touch)
-        if start >= end or (end - start).days > 366:
-            raise ValidationError("Укажите период не длиннее года, начало раньше окончания")
-        bucket = "hour" if end - start <= timedelta(days=2) else "day"
+        span = end - start
+        if span <= timedelta(0):
+            raise ValidationError("Начало периода должно быть раньше окончания")
+        if span > timedelta(days=3 * 366):
+            raise ValidationError("Период не может быть длиннее трёх лет")
+        if bucket == "auto":
+            bucket = ("minute" if span <= timedelta(hours=3) else "hour" if span <= timedelta(days=2)
+                      else "day" if span <= timedelta(days=120) else "month")
+        if bucket not in BUCKET_SECONDS:
+            raise ValidationError("Неизвестный шаг графика")
+        points = span.total_seconds() / BUCKET_SECONDS[bucket]
+        if points > MAX_POINTS:
+            raise ValidationError(
+                f"Слишком мелкий шаг: за этот период получится около {int(points)} точек (не больше {MAX_POINTS}). "
+                "Выберите шаг крупнее или период короче.")
         data = self.repo.dashboard_stats(start, end, bucket)
         data.update(start=start, end=end, bucket=bucket)
         return data

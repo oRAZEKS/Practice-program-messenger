@@ -47,13 +47,24 @@ def empty(ax, text: str = "Нет данных за период") -> None:
     ax.text(0.5, 0.5, text, ha="center", va="center", color=MUTED, fontsize=10, transform=ax.transAxes)
 
 
+def _time_format(times: list[datetime], bucket: str) -> str:
+    span_days = (times[-1] - times[0]).days if times else 0
+    if bucket == "minute":
+        return "%H:%M" if span_days < 1 else "%d.%m %H:%M"
+    if bucket == "hour":
+        return "%H:%M" if span_days < 1 else "%d.%m %H:%M"
+    if bucket == "month":
+        return "%m.%Y"
+    return "%d.%m" if span_days < 330 else "%d.%m.%y"
+
+
 def _time_axis(ax, times: list[datetime], bucket: str) -> None:
     tz = times[0].tzinfo if times else None
-    ax.xaxis.set_major_locator(AutoDateLocator(minticks=4, maxticks=10, tz=tz))
-    ax.xaxis.set_major_formatter(DateFormatter("%H:%M" if bucket == "hour" else "%d.%m", tz=tz))
+    ax.xaxis.set_major_locator(AutoDateLocator(minticks=4, maxticks=9, tz=tz))
+    ax.xaxis.set_major_formatter(DateFormatter(_time_format(times, bucket), tz=tz))
     ax.yaxis.set_major_locator(MaxNLocator(integer=True, nbins=5))
     ax.set_ylim(bottom=0)
-    if times:
+    if len(times) > 1:
         ax.set_xlim(times[0], times[-1])
 
 
@@ -67,7 +78,8 @@ def timeseries(ax, times: list[datetime], series: list[tuple[str, list[int], str
     base = [0] * len(times)
     for name, values, color in series:
         top = [b + v for b, v in zip(base, values)] if stacked else values
-        ax.plot(times, top, color=color, linewidth=1.6, label=name)
+        ax.plot(times, top, color=color, linewidth=1.6, label=name,
+                marker="o" if len(times) <= 40 else None, markersize=3)
         ax.fill_between(times, base if stacked else [0] * len(times), top, color=color, alpha=0.18, linewidth=0)
         if stacked:
             base = top

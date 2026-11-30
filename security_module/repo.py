@@ -694,33 +694,31 @@ class Repo:
     def dashboard_stats(self, start: datetime, end: datetime, bucket: str) -> dict:
         """Данные панели мониторинга за интервал [start, end): показатели, ряды по времени, распределения.
 
-        bucket — шаг временных рядов: 'hour' или 'day'.
+        bucket — шаг временных рядов: minute, hour, day, week или month.
         """
-        if bucket not in ("hour", "day"):
+        if bucket not in ("minute", "hour", "day", "week", "month"):
             raise ValueError("bucket")
         prev_start = start - (end - start)
+        # Каждый источник группируется по шагу один раз, затем присоединяется к ряду всех шагов периода
         series_sql = """
-            SELECT b.ts,
-                   (SELECT count(*) FROM dlp_violations v WHERE v.action_taken = 'block'
-                       AND v.created_at >= b.ts AND v.created_at < b.ts + ('1 ' || $3)::interval
-                       AND v.created_at >= $1 AND v.created_at < $2) AS block,
-                   (SELECT count(*) FROM dlp_violations v WHERE v.action_taken = 'warn'
-                       AND v.created_at >= b.ts AND v.created_at < b.ts + ('1 ' || $3)::interval
-                       AND v.created_at >= $1 AND v.created_at < $2) AS warn,
-                   (SELECT count(*) FROM dlp_violations v WHERE v.action_taken = 'log'
-                       AND v.created_at >= b.ts AND v.created_at < b.ts + ('1 ' || $3)::interval
-                       AND v.created_at >= $1 AND v.created_at < $2) AS log,
-                   (SELECT count(*) FROM auth_attempts a WHERE a.success
-                       AND a.created_at >= b.ts AND a.created_at < b.ts + ('1 ' || $3)::interval
-                       AND a.created_at >= $1 AND a.created_at < $2) AS login_ok,
-                   (SELECT count(*) FROM auth_attempts a WHERE NOT a.success
-                       AND a.created_at >= b.ts AND a.created_at < b.ts + ('1 ' || $3)::interval
-                       AND a.created_at >= $1 AND a.created_at < $2) AS login_fail,
-                   (SELECT count(*) FROM messages m
-                       WHERE m.created_at >= b.ts AND m.created_at < b.ts + ('1 ' || $3)::interval
-                       AND m.created_at >= $1 AND m.created_at < $2) AS messages
-            FROM generate_series(date_trunc($3, $1::timestamptz), $2::timestamptz - interval '1 second',
-                                 ('1 ' || $3)::interval) AS b(ts)
+            WITH b AS (SELECT generate_series(date_trunc($3, $1::timestamptz),
+                                              $2::timestamptz - interval '1 microsecond',
+                                              ('1 ' || $3)::interval) AS ts),
+                 v AS (SELECT date_trunc($3, created_at) AS ts,
+                              count(*) FILTER (WHERE action_taken = 'block') AS block,
+                              count(*) FILTER (WHERE action_taken = 'warn') AS warn,
+                              count(*) FILTER (WHERE action_taken = 'log') AS log
+                       FROM dlp_violations WHERE created_at >= $1 AND created_at < $2 GROUP BY 1),
+                 a AS (SELECT date_trunc($3, created_at) AS ts,
+                              count(*) FILTER (WHERE success) AS login_ok,
+                              count(*) FILTER (WHERE NOT success) AS login_fail
+                       FROM auth_attempts WHERE created_at >= $1 AND created_at < $2 GROUP BY 1),
+                 m AS (SELECT date_trunc($3, created_at) AS ts, count(*) AS messages
+                       FROM messages WHERE created_at >= $1 AND created_at < $2 GROUP BY 1)
+            SELECT b.ts, COALESCE(v.block, 0) AS block, COALESCE(v.warn, 0) AS warn, COALESCE(v.log, 0) AS log,
+                   COALESCE(a.login_ok, 0) AS login_ok, COALESCE(a.login_fail, 0) AS login_fail,
+                   COALESCE(m.messages, 0) AS messages
+            FROM b LEFT JOIN v ON v.ts = b.ts LEFT JOIN a ON a.ts = b.ts LEFT JOIN m ON m.ts = b.ts
             ORDER BY b.ts"""
         totals = self.db.fetchrow(
             """SELECT

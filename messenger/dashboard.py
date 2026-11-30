@@ -5,17 +5,17 @@
 """
 
 import os
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 os.environ.setdefault("QT_API", "pyside6")  # matplotlib должен использовать тот же Qt, что и программа
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
-from PySide6.QtCore import QDate, QTimer  # noqa: E402
+from PySide6.QtCore import QDate, QDateTime, QTime, QTimer  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QComboBox,
-    QDateEdit,
+    QDateTimeEdit,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -31,18 +31,25 @@ from security_module.dashboard_charts import BG, BORDER, MUTED, PANEL, TEXT, ren
 from security_module.module import SecurityModule  # noqa: E402
 
 RANGES = [
+    ("Последние 15 минут", timedelta(minutes=15)),
+    ("Последний час", timedelta(hours=1)),
+    ("Последние 6 часов", timedelta(hours=6)),
     ("Последние 24 часа", timedelta(days=1)),
     ("Последние 7 дней", timedelta(days=7)),
     ("Последние 30 дней", timedelta(days=30)),
     ("Последние 90 дней", timedelta(days=90)),
+    ("Последние 12 месяцев", timedelta(days=365)),
     ("Свой период…", None),
 ]
+DEFAULT_RANGE = 4  # 7 дней
+STEPS = [("Шаг: авто", "auto"), ("Шаг: минута", "minute"), ("Шаг: час", "hour"), ("Шаг: день", "day"),
+         ("Шаг: неделя", "week"), ("Шаг: месяц", "month")]
 REFRESH = [("Автообновление: выкл", 0), ("каждые 10 с", 10), ("каждые 30 с", 30), ("каждую минуту", 60)]
 
 DARK = f"""
 QWidget#dashboard {{ background: {BG}; }}
 QWidget#dashboard QLabel {{ color: {TEXT}; }}
-QWidget#dashboard QComboBox, QWidget#dashboard QDateEdit {{
+QWidget#dashboard QComboBox, QWidget#dashboard QDateTimeEdit {{
     background: {PANEL}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 3px; padding: 4px 8px; }}
 QWidget#dashboard QComboBox QAbstractItemView {{ background: {PANEL}; color: {TEXT};
     selection-background-color: #3274D9; }}
@@ -50,6 +57,10 @@ QWidget#dashboard QPushButton {{ background: {PANEL}; color: {TEXT}; border: 1px
     border-radius: 3px; padding: 5px 12px; }}
 QWidget#dashboard QPushButton:hover {{ border-color: #6E9FFF; }}
 """
+
+
+def qdatetime(value: datetime) -> QDateTime:
+    return QDateTime(QDate(value.year, value.month, value.day), QTime(value.hour, value.minute))
 
 
 class DashboardPage(QWidget):
@@ -63,16 +74,24 @@ class DashboardPage(QWidget):
         self.range = QComboBox()
         for name, delta in RANGES:
             self.range.addItem(name, delta)
-        self.range.setCurrentIndex(1)
+        self.range.setCurrentIndex(DEFAULT_RANGE)
         self.range.currentIndexChanged.connect(lambda _: self.range_changed())
-        today = date.today()
-        week_ago = today - timedelta(days=6)
-        self.date_from = QDateEdit(QDate(week_ago.year, week_ago.month, week_ago.day))
-        self.date_to = QDateEdit(QDate(today.year, today.month, today.day))
+        # Свой период — с точностью до минуты
+        now = datetime.now().replace(second=0, microsecond=0)
+        self.date_from = QDateTimeEdit(qdatetime(now - timedelta(days=1)))
+        self.date_to = QDateTimeEdit(qdatetime(now))
         for d in (self.date_from, self.date_to):
             d.setCalendarPopup(True)
-            d.setDisplayFormat("dd.MM.yyyy")
+            d.setDisplayFormat("dd.MM.yyyy HH:mm")
             d.setVisible(False)
+        self.apply_custom = QPushButton("Применить")
+        self.apply_custom.clicked.connect(lambda: self.reload())
+        self.apply_custom.setVisible(False)
+        self.step = QComboBox()
+        for name, code in STEPS:
+            self.step.addItem(name, code)
+        self.step.setToolTip("Шаг графиков «по времени»: каждая точка — минута, час, день, неделя или месяц")
+        self.step.currentIndexChanged.connect(lambda _: self.reload())
         self.refresh_box = QComboBox()
         for name, sec in REFRESH:
             self.refresh_box.addItem(name, sec)
@@ -90,7 +109,8 @@ class DashboardPage(QWidget):
         bar.addWidget(title)
         bar.addStretch()
         bar.addWidget(self.updated)
-        for w in (self.range, self.date_from, self.date_to, self.refresh_box, btn_refresh, btn_png):
+        for w in (self.range, self.date_from, self.date_to, self.apply_custom, self.step, self.refresh_box,
+                  btn_refresh, btn_png):
             bar.addWidget(w)
 
         self.figure = Figure(facecolor=BG)
@@ -115,15 +135,16 @@ class DashboardPage(QWidget):
         if delta is not None:
             end = datetime.now().astimezone()
             return end - delta, end
-        start = datetime.combine(self.date_from.date().toPython(), time.min).astimezone()
-        end = datetime.combine(self.date_to.date().toPython() + timedelta(days=1), time.min).astimezone()
+        start = self.date_from.dateTime().toPython().astimezone()
+        end = self.date_to.dateTime().toPython().astimezone()
         return start, end
 
     def range_changed(self):
         custom = self.range.currentData() is None
-        self.date_from.setVisible(custom)
-        self.date_to.setVisible(custom)
-        self.reload()
+        for w in (self.date_from, self.date_to, self.apply_custom):
+            w.setVisible(custom)
+        if not custom:
+            self.reload()  # свой период применяется кнопкой «Применить», когда обе даты выбраны
 
     def set_auto_refresh(self):
         sec = self.refresh_box.currentData()
@@ -138,8 +159,9 @@ class DashboardPage(QWidget):
             self.auto.stop()
             return
         start, end = self.interval()
-        self.data = self.module.dashboard_stats(start, end, touch=touch)
-        self.updated.setText(f"обновлено {datetime.now():%H:%M:%S}")
+        self.data = self.module.dashboard_stats(start, end, touch=touch, bucket=self.step.currentData())
+        bucket_ru = {"minute": "минута", "hour": "час", "day": "день", "week": "неделя", "month": "месяц"}
+        self.updated.setText(f"шаг — {bucket_ru[self.data['bucket']]} · обновлено {datetime.now():%H:%M:%S}")
         self.draw()
 
     def draw(self):
