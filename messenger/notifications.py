@@ -200,7 +200,7 @@ class Notifier(QObject):
 
     def __init__(self, window: QWidget):
         super().__init__(window)
-        self.window = window
+        self.host = window
         self.toasts: list[Toast] = []
         if Notifier.tray is None and QSystemTrayIcon.isSystemTrayAvailable():
             Notifier.tray = QSystemTrayIcon(app_icon(), QApplication.instance())
@@ -216,26 +216,26 @@ class Notifier(QObject):
     def notify(self, title: str, text: str = "", kind: str = "info", on_click=None, system: bool = True) -> None:
         if len(self.toasts) >= MAX_TOASTS:
             self.toasts[0].dismiss("слишком много уведомлений")
-        toast = Toast(self.window, title, text, kind)
+        toast = Toast(self.host, title, text, kind)
         if on_click:
             toast.clicked.connect(on_click)
         toast.closed.connect(lambda t=toast: self._remove(t))
         self.toasts.append(toast)
         toast.appear(self._position(len(self.toasts) - 1, toast))
-        if system and not self.window.isActiveWindow():
-            QApplication.alert(self.window)  # Dock / панель задач: программа требует внимания
+        if system and not self.host.isActiveWindow():
+            QApplication.alert(self.host)  # Dock / панель задач: программа требует внимания
             if Notifier.tray:
                 Notifier.tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, SHOW_MS)
 
     def _position(self, index: int, toast: Toast) -> QPoint:
         """Координаты карточки: снизу вверх от правого нижнего угла (над строкой состояния)."""
-        bottom = self.window.height() - MARGIN
-        status = getattr(self.window, "statusBar", None)
+        bottom = self.host.height() - MARGIN
+        status = getattr(self.host, "statusBar", None)
         if status:
             bottom -= status().height()
         for t in self.toasts[:index]:
             bottom -= t.height()
-        return QPoint(self.window.width() - toast.width() - MARGIN, bottom - toast.height())
+        return QPoint(self.host.width() - toast.width() - MARGIN, bottom - toast.height())
 
     def relayout(self, animate: bool = False) -> None:
         """Вызывается главным окном при изменении размера — уведомления остаются в углу."""
@@ -252,9 +252,9 @@ class Notifier(QObject):
             self._relayout()
 
     def _bring_to_front(self) -> None:
-        self.window.showNormal()
-        self.window.raise_()
-        self.window.activateWindow()
+        self.host.showNormal()
+        self.host.raise_()
+        self.host.activateWindow()
 
     def shutdown(self) -> None:
         """Выход из системы / закрытие окна: уведомления убираются сразу, без анимации."""

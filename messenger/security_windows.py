@@ -428,19 +428,19 @@ class CheckTextDialog(QDialog):
         self.setWindowTitle("Проверка текста правилами DLP")
         self.resize(560, 380)
         self.text = QPlainTextEdit(placeholderText="Вставьте текст для проверки")
-        self.result = QTextBrowser()
+        self.result_view = QTextBrowser()
         check = QPushButton("Проверить")
         check.clicked.connect(lambda: self.run())
         layout = QVBoxLayout(self)
         layout.addWidget(self.text)
         layout.addWidget(check)
-        layout.addWidget(self.result)
+        layout.addWidget(self.result_view)
 
     @guard
     def run(self):
         findings = self.module.check_text(self.text.toPlainText())
         if not findings:
-            self.result.setHtml("<p style='color:#548235'><b>Совпадений с активными правилами нет.</b></p>")
+            self.result_view.setHtml("<p style='color:#548235'><b>Совпадений с активными правилами нет.</b></p>")
             return
         rows = "".join(
             f"<li><b>{f.rule.name}</b> ({f.rule.category}): <code>{f.masked}</code> → {ACTION_RU[f.rule.action]}</li>"
@@ -448,7 +448,8 @@ class CheckTextDialog(QDialog):
         )
         from security_module.dlp import strongest_action
 
-        self.result.setHtml(f"<ul>{rows}</ul><p>Итоговое действие: <b>{ACTION_RU[strongest_action(findings)]}</b></p>")
+        total = ACTION_RU[strongest_action(findings)]
+        self.result_view.setHtml(f"<ul>{rows}</ul><p>Итоговое действие: <b>{total}</b></p>")
 
 
 class AuditPage(QWidget):
@@ -461,14 +462,14 @@ class AuditPage(QWidget):
         self.login = QLineEdit(placeholderText="Логин (необязательно)")
         self.use_day = QCheckBox("За дату:")
         self.day = date_edit(date.today())
-        self.event = QComboBox()
-        self.event.addItem("Все события", "")
+        self.event_box = QComboBox()
+        self.event_box.addItem("Все события", "")
         for code, name in sorted(EVENT_RU.items(), key=lambda x: x[1]):
-            self.event.addItem(name, code)
+            self.event_box.addItem(name, code)
         apply = QPushButton("Применить")
         apply.clicked.connect(lambda: self.reload(reset=True))
         filters = QHBoxLayout()
-        for w in (self.login, self.use_day, self.day, self.event, apply):
+        for w in (self.login, self.use_day, self.day, self.event_box, apply):
             filters.addWidget(w)
         self.table = make_table(["Время", "Пользователь", "Событие", "Подробности"])
         self.prev = QPushButton("← Назад")
@@ -496,7 +497,7 @@ class AuditPage(QWidget):
         return (
             self.login.text().strip() or None,
             self.day.date().toPython() if self.use_day.isChecked() else None,
-            self.event.currentData() or None,
+            self.event_box.currentData() or None,
         )
 
     def go_page(self, delta: int):
