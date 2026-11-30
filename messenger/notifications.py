@@ -1,0 +1,256 @@
+"""Всплывающие уведомления в стиле современных настольных приложений.
+
+Внутри окна — карточки в правом нижнем углу (плавное появление, автоскрытие, щелчок открывает
+переписку или нарушение). Когда окно программы не активно — дополнительно системное уведомление
+и привлечение внимания к значку программы в Dock / панели задач.
+
+Безопасность: текст сообщений в уведомления не попадает (ни во всплывающие карточки, ни в системный
+центр уведомлений, где он мог бы сохраниться вне программы) — показывается только отправитель и число
+новых сообщений.
+"""
+
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+# вид уведомления: (цвет полосы и значка, значок)
+KINDS = {
+    "message": ("#2F5496", "✉"),
+    "success": ("#2E7D32", "✓"),
+    "warning": ("#ED7D31", "!"),
+    "danger": ("#C00000", "⚠"),
+    "info": ("#5B9BD5", "i"),
+}
+SHOW_MS = 6000  # сколько уведомление видно (пока курсор над ним — не скрывается)
+MAX_TOASTS = 4
+MARGIN = 16
+
+
+def app_icon() -> QIcon:
+    """Значок программы (щит) — рисуется в коде, отдельный файл не нужен."""
+    pix = QPixmap(64, 64)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    path = QPainterPath()
+    path.moveTo(32, 4)
+    path.lineTo(56, 13)
+    path.cubicTo(56, 38, 46, 52, 32, 60)
+    path.cubicTo(18, 52, 8, 38, 8, 13)
+    path.closeSubpath()
+    p.fillPath(path, QColor("#2F5496"))
+    p.setPen(QColor("white"))
+    f = QFont()
+    f.setPixelSize(26)
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(pix.rect().adjusted(0, -2, 0, 0), Qt.AlignmentFlag.AlignCenter, "✓")
+    p.end()
+    return QIcon(pix)
+
+
+class Toast(QWidget):
+    """Одна карточка уведомления."""
+
+    clicked = Signal()
+    closed = Signal()
+
+    def __init__(self, parent: QWidget, title: str, text: str, kind: str = "info"):
+        super().__init__(parent)
+        color, glyph = KINDS.get(kind, KINDS["info"])
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedWidth(340)
+
+        card = QFrame(self)
+        card.setObjectName("toastCard")
+        card.setStyleSheet(
+            f"""#toastCard {{ background: #FFFFFF; border: 1px solid #E3E3E3; border-left: 4px solid {color};
+                             border-radius: 10px; }}
+                QLabel {{ background: transparent; border: none; }}"""
+        )
+        shadow = QGraphicsDropShadowEffect(card)
+        shadow.setBlurRadius(24)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(0, 0, 0, 60))
+        card.setGraphicsEffect(shadow)
+
+        badge = QLabel(glyph)
+        badge.setFixedSize(32, 32)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setStyleSheet(
+            f"background: {color}; color: white; border-radius: 16px; font-size: 15px; font-weight: bold;"
+        )
+        head = QLabel(title)
+        head.setStyleSheet("font-weight: bold; font-size: 13px; color: #1F1F1F;")
+        body = QLabel(text)
+        body.setWordWrap(True)
+        body.setStyleSheet("color: #595959; font-size: 12px;")
+        close = QPushButton("✕")
+        close.setFixedSize(22, 22)
+        close.setCursor(Qt.CursorShape.ArrowCursor)
+        close.setToolTip("Закрыть")
+        close.setStyleSheet(
+            "QPushButton { background: transparent; color: #8C8C8C; padding: 0; font-size: 12px; }"
+            "QPushButton:hover { color: #1F1F1F; background: #F0F0F0; border-radius: 11px; }"
+        )
+        close.clicked.connect(lambda: self.dismiss())
+
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        texts.addWidget(head)
+        if text:
+            texts.addWidget(body)
+        row = QHBoxLayout(card)
+        row.setContentsMargins(12, 10, 8, 10)
+        row.setSpacing(10)
+        row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        row.addLayout(texts, 1)
+        row.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 6, 8, 10)  # место под тень
+        outer.addWidget(card)
+        self.adjustSize()
+
+        self.opacity = QGraphicsOpacityEffect(self)
+        self.opacity.setOpacity(0.0)
+        self.setGraphicsEffect(self.opacity)
+        self.fade = QPropertyAnimation(self.opacity, b"opacity", self)
+        self.fade.setDuration(220)
+        self.slide = QPropertyAnimation(self, b"pos", self)
+        self.slide.setDuration(260)
+        self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(lambda: self.dismiss())
+        self.closing = False
+
+    def appear(self, target: QPoint) -> None:
+        self.move(target + QPoint(0, 24))
+        self.show()
+        self.raise_()
+        self.slide.setStartValue(self.pos())
+        self.slide.setEndValue(target)
+        self.slide.start()
+        self.fade.setStartValue(0.0)
+        self.fade.setEndValue(1.0)
+        self.fade.start()
+        self.timer.start(SHOW_MS)
+
+    def move_to(self, target: QPoint) -> None:
+        """Плавный сдвиг, когда соседнее уведомление закрылось."""
+        if self.slide.state() == QPropertyAnimation.State.Running:
+            self.slide.stop()
+        self.slide.setStartValue(self.pos())
+        self.slide.setEndValue(target)
+        self.slide.start()
+
+    def dismiss(self) -> None:
+        if self.closing:
+            return
+        self.closing = True
+        self.timer.stop()
+        self.fade.stop()
+        self.fade.setStartValue(self.opacity.opacity())
+        self.fade.setEndValue(0.0)
+        self.fade.finished.connect(self._finish)
+        self.fade.start()
+
+    def _finish(self) -> None:
+        self.hide()
+        self.closed.emit()
+        self.deleteLater()
+
+    # пока курсор над уведомлением, оно не исчезает
+    def enterEvent(self, event):
+        self.timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if not self.closing:
+            self.timer.start(2500)
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+            self.dismiss()
+        super().mouseReleaseEvent(event)
+
+
+class Notifier(QObject):
+    """Стопка уведомлений в правом нижнем углу окна + системные уведомления."""
+
+    def __init__(self, window: QWidget):
+        super().__init__(window)
+        self.window = window
+        self.toasts: list[Toast] = []
+        window.installEventFilter(self)  # при изменении размера окна уведомления остаются в углу
+        self.tray = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(app_icon(), window)
+            self.tray.setToolTip("Защищённый корпоративный мессенджер")
+            self.tray.messageClicked.connect(lambda: self._bring_to_front())
+            self.tray.show()
+
+    def notify(self, title: str, text: str = "", kind: str = "info", on_click=None, system: bool = True) -> None:
+        if len(self.toasts) >= MAX_TOASTS:
+            self.toasts[0].dismiss()
+        toast = Toast(self.window, title, text, kind)
+        if on_click:
+            toast.clicked.connect(on_click)
+        toast.closed.connect(lambda t=toast: self._remove(t))
+        self.toasts.append(toast)
+        toast.appear(self._position(len(self.toasts) - 1, toast))
+        if system and not self.window.isActiveWindow():
+            QApplication.alert(self.window)  # Dock / панель задач: программа требует внимания
+            if self.tray:
+                self.tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, SHOW_MS)
+
+    def _position(self, index: int, toast: Toast) -> QPoint:
+        """Координаты карточки: снизу вверх от правого нижнего угла (над строкой состояния)."""
+        bottom = self.window.height() - MARGIN
+        status = getattr(self.window, "statusBar", None)
+        if status:
+            bottom -= status().height()
+        for t in self.toasts[:index]:
+            bottom -= t.height()
+        return QPoint(self.window.width() - toast.width() - MARGIN, bottom - toast.height())
+
+    def _relayout(self, animate: bool = True) -> None:
+        for i, t in enumerate(self.toasts):
+            target = self._position(i, t)
+            t.move_to(target) if animate else t.move(target)
+
+    def _remove(self, toast: Toast) -> None:
+        if toast in self.toasts:
+            self.toasts.remove(toast)
+            self._relayout()
+
+    def _bring_to_front(self) -> None:
+        self.window.showNormal()
+        self.window.raise_()
+        self.window.activateWindow()
+
+    def clear(self) -> None:
+        for t in list(self.toasts):
+            t.dismiss()
+        if self.tray:
+            self.tray.hide()
+
+    def eventFilter(self, obj, event):
+        if obj is self.window and event.type() == QEvent.Type.Resize:
+            self._relayout(animate=False)
+        return False

@@ -23,11 +23,31 @@ from PySide6.QtWidgets import (
 )
 
 from messenger.common import ask_yes, fmt, guard
-from messenger.security_windows import AuditPage, IncidentsWindow, RulesWindow, StatsWindow, ViolationsPage
+from messenger.notifications import Notifier
+from messenger.security_windows import (
+    AuditPage,
+    IncidentsWindow,
+    RulesWindow,
+    StatsWindow,
+    ViolationsPage,
+    violation_cells,
+)
 from security_module.constants import APP_NAME, APP_VERSION, ROLE_RU
 from security_module.module import SecurityModule
 
+DONE_RU = {"block": "заблокировано", "warn": "отправлено с предупреждением", "log": "записано в журнал"}
 POLL_MS = 3000  # период фонового обновления переписки, мс
+
+
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """«1 новое сообщение», «3 новых сообщения», «5 новых сообщений»."""
+    if n % 10 == 1 and n % 100 != 11:
+        word = one
+    elif 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        word = few
+    else:
+        word = many
+    return f"{n} {word}"
 
 
 class MessageInput(QPlainTextEdit):
@@ -144,6 +164,8 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.status)
         self.statusBar().showMessage("Переписка защищена: DLP-контроль, шифрование AES-256-GCM, журнал аудита")
 
+        self.notifier = Notifier(self)
+        self.prev_unread: dict | None = None  # непрочитанные на прошлом обновлении — чтобы заметить новые
         self.contact_rows: list[dict] = []
         self.refresh_contacts(touch=True)
         # Фоновое обновление: новые сообщения и (для специалиста по ИБ) новые нарушения
@@ -238,7 +260,45 @@ class MainWindow(QMainWindow):
     @guard
     def refresh_contacts(self, touch: bool = False):
         self.contact_rows = self.module.contacts(touch=touch)
+        self.notify_new_messages()
         self.render_contacts()
+
+    def notify_new_messages(self):
+        """Уведомление о новых сообщениях: от кого и сколько (текст сообщения не показывается)."""
+        unread = {(c["kind"], c["id"]): c["unread"] for c in self.contact_rows}
+        if self.prev_unread is not None:
+            opened = self.current[:2] if self.current else None
+            for c in self.contact_rows:
+                key = (c["kind"], c["id"])
+                added = c["unread"] - self.prev_unread.get(key, 0)
+                if added <= 0 or (key == opened and self.isActiveWindow()):
+                    continue  # переписка открыта перед глазами — уведомлять не о чем
+                title = ("Группа #" if c["kind"] == "g" else "") + c["title"]
+                text = plural(c["unread"], "новое сообщение", "новых сообщения", "новых сообщений")
+                self.notifier.notify(title, text, "message", on_click=lambda k=key: self.select_contact(k))
+        else:
+            total, chats = sum(unread.values()), sum(1 for n in unread.values() if n)
+            if total:  # при входе — сводка о том, что пришло, пока пользователя не было
+                self.notifier.notify(
+                    "С возвращением!",
+                    f"{plural(total, 'непрочитанное сообщение', 'непрочитанных сообщения', 'непрочитанных сообщений')}"
+                    f" в {plural(chats, 'переписке', 'переписках', 'переписках')}",
+                    "message", system=False,
+                )
+        self.prev_unread = unread
+
+    def select_contact(self, key: tuple[str, int]):
+        """Открыть переписку по щелчку на уведомлении."""
+        self.notifier._bring_to_front()
+        if self.tabs:
+            self.tabs.setCurrentIndex(0)
+        if self.search.text():
+            self.search.clear()
+        for i in range(self.contacts.count()):
+            item = self.contacts.item(i)
+            if tuple(item.data(Qt.ItemDataRole.UserRole)[:2]) == key:
+                self.contacts.setCurrentItem(item)
+                return
 
     def render_contacts(self):
         """Перерисовка списка: у собеседников с непрочитанными сообщениями — «● N» и полужирный шрифт.
@@ -341,7 +401,25 @@ class MainWindow(QMainWindow):
                 if self.tabs.currentIndex() == 1 and self.security_pages.currentWidget() is self.violations_page:
                     self.violations_page.reload()  # страница открыта — новое нарушение появляется в ней сразу
                     self.reset_violation_counter()
-            self.statusBar().showMessage(f"Нарушение: {v['rule_name'] or 'жалоба'} — {v['full_name']}", 15000)
+            if len(fresh) == 1:
+                cells = violation_cells(v)
+                self.notifier.notify(
+                    "Жалоба сотрудника" if v["source"] == "complaint" else f"Нарушение: {cells[3]}",
+                    f"{v['full_name']} → {cells[2]} · {DONE_RU.get(v['action_taken'], cells[7])}", "danger",
+                    on_click=lambda: self.show_violations())
+            else:
+                self.notifier.notify(f"Новых нарушений: {len(fresh)}", f"Последнее: {v['full_name']}", "danger",
+                                     on_click=lambda: self.show_violations())
+
+    def show_violations(self):
+        """Щелчок по уведомлению о нарушении — вкладка «Безопасность», страница «Нарушения»."""
+        self.notifier._bring_to_front()
+        if self.tabs:
+            self.security_pages.setCurrentWidget(self.violations_page)
+            if self.tabs.currentIndex() == 1:
+                self.security_tab_opened()
+            else:
+                self.tabs.setCurrentIndex(1)
 
     # ------------------------------------------------------------------ отправка
     @guard
@@ -426,7 +504,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить файл", name)
         if path:
             Path(path).write_bytes(data)
-            self.statusBar().showMessage(f"Файл сохранён: {path}", 5000)
+            self.notifier.notify("Файл сохранён", Path(path).name, "success", system=False)
 
     @guard
     def complain(self, message_id: int):
@@ -436,4 +514,5 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
+        self.notifier.clear()
         super().closeEvent(event)
