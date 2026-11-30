@@ -1,0 +1,178 @@
+"""Модульные тесты сервисов: DLP, шифрование, периоды, проверка файлов, отчёты."""
+
+import io
+import re
+import zipfile
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from security_module import charts, crypto, dlp, extract, passwords, periods, reports
+
+SEED = (Path(__file__).parent.parent / "db" / "seed.sql").read_text(encoding="utf-8")
+
+
+def load_rules() -> list[dlp.Rule]:
+    """Берём правила прямо из seed.sql, чтобы тестировать именно то, что попадёт в БД."""
+    block = SEED.split("FROM (VALUES", 1)[1].split(") AS v", 1)[0]
+    rows = re.findall(r"\('([^']*)',\s*'([^']*)',\s*'([^']*)',\s*(TRUE|FALSE),\s*(NULL|'[^']*'),\s*'([^']*)'\)", block)
+    return [
+        dlp.Rule(i + 1, n, c, p, r == "TRUE", None if v == "NULL" else v.strip("'"), a)
+        for i, (n, c, p, r, v, a) in enumerate(rows)
+    ]
+
+
+RULES = load_rules()
+
+# Контрольный набор (п. 1.8.7 ТЗ): сообщения с конфиденциальными сведениями
+DIRTY = [
+    "Паспорт 4512 345678 выдан ОВД",
+    "серия и номер: 45 12 345678",
+    "СНИЛС клиента 112-233-445 95",
+    "оплати картой 4276 3800 1234 5679",
+    "звони +7 (916) 123-45-67",
+    "пароль: Qwerty!2026",
+    "password=SuperSecret1",
+    "api_key=sk_live_51HxYzAbCdEf",
+    "-----BEGIN RSA PRIVATE KEY-----",
+    "Документ КОНФИДЕНЦИАЛЬНО, не пересылать",
+    "Сведения составляют коммерческая тайна компании",
+    "пиши на ivanov@example.ru",
+    "Паспортные данные: паспорт № 4510 123456",
+    "token: ghp_abcdefghijklmnop",
+    "мой номер 8 916 123 45 67",
+    "PWD = admin123",
+    "карта 5469 3800 4321 0003",
+    "СНИЛС 123-456-789 64",
+    "Пароль-Zz99xx",
+    "Конфиденциально: смета проекта",
+]
+# «Чистые» сообщения, на которых не должно быть срабатываний
+CLEAN = [
+    "Привет, созвонимся в 15:00?",
+    "Задача PROJ-1234 готова к ревью",
+    "Отчёт за 2026 год отправлю завтра",
+    "Номер договора 2026/11/045",
+    "Сборка 1.24.3 прошла тесты",
+    "Встреча в переговорной 305",
+    "Бюджет 1 250 000 рублей согласован",
+    "Версия Python 3.13, PostgreSQL 16",
+    "ИНН организации будет в счёте",
+    "Номер заказа 1234 5678 9012 3456",  # не проходит проверку Луна
+    "Заявка 112-233-445 00",  # неверная контрольная сумма СНИЛС
+    "Обед в 13:30",
+    "Тикет закрыт",
+    "Код ревью: всё ок",
+    "Перенесли релиз на 05.12.2026",
+    "Ссылка на задачу в трекере",
+    "Нужен доступ к стенду, оформи заявку",
+    "Передай, пожалуйста, макет",
+    "Протокол встречи во вложении",
+    "Спасибо!",
+]
+
+
+def test_rules_loaded():
+    assert len(RULES) == 11
+
+
+def test_dirty_detected():
+    missed = [m for m in DIRTY if not dlp.scan(m, RULES)]
+    assert len(missed) <= 1, missed  # не менее 95 % (19 из 20)
+
+
+def test_clean_not_detected():
+    false_pos = [m for m in CLEAN if dlp.scan(m, RULES)]
+    assert len(false_pos) <= 1, false_pos  # не более 1 ложного срабатывания
+
+
+def test_passport_formats():
+    """Серия и номер паспорта распознаются в любом из распространённых форматов, даже без слова «паспорт»."""
+    for text in ("4512 345678", "данные: 45 12 345678", "4512345678", "паспорт № 4510 123456"):
+        assert dlp.scan(text, RULES), text
+    assert dlp.strongest_action(dlp.scan("4512 345678", RULES)) == "block"
+    assert dlp.strongest_action(dlp.scan("4512345678", RULES)) == "warn"  # 10 цифр подряд — может быть и ИНН
+    # Не паспорт: 11-значный телефон, номер карты 4-4-4-4, части более длинного числа
+    for text in ("+79161234567", "89161234567", "1234 5678 9012 3456", "123456789012"):
+        assert not [f for f in dlp.scan(text, RULES) if "аспорт" in f.rule.name], text
+
+
+def test_strongest_action():
+    f = dlp.scan("пароль: 123abc, пиши на a@b.ru", RULES)
+    assert dlp.strongest_action(f) == "block"
+
+
+def test_mask():
+    assert dlp.mask("4276380012345675") == "42************75"
+
+
+def test_validators():
+    assert dlp.luhn_ok("4276 3800 1234 5679")
+    assert not dlp.luhn_ok("1234 5678 9012 3456")
+    assert dlp.snils_ok("112-233-445 95")
+
+
+def test_crypto_roundtrip_and_integrity():
+    c = crypto.Cipher(crypto.generate_key())
+    ct, nonce = c.encrypt_text("секретное сообщение")
+    assert b"\xd1\x81" not in ct and c.decrypt_text(ct, nonce) == "секретное сообщение"
+    tampered = bytes([ct[0] ^ 1]) + ct[1:]
+    with pytest.raises(crypto.IntegrityError):
+        c.decrypt_text(tampered, nonce)
+
+
+def test_periods():
+    t = date(2026, 11, 22)
+    assert periods.parse_period("7д", t) == (date(2026, 11, 16), t)
+    assert periods.parse_period("01.11.2026-30.11.2026", t) == (date(2026, 11, 1), date(2026, 11, 30))
+    assert periods.parse_period("2026-11-01:2026-11-05", t) == (date(2026, 11, 1), date(2026, 11, 5))
+    with pytest.raises(periods.PeriodError):
+        periods.parse_period("вчера", t)
+    with pytest.raises(periods.PeriodError):
+        periods.parse_period("30.11.2026-01.11.2026", t)
+
+
+def test_file_checks():
+    forb = [".exe"]
+    assert not extract.check_file("a.exe", b"x", 20, forb).allowed
+    assert not extract.check_file("a.txt", b"x" * (2 * 1024 * 1024), 1, forb).allowed
+    r = extract.check_file("a.txt", "СНИЛС 112-233-445 95".encode(), 20, forb)
+    assert r.allowed and dlp.scan(r.text, RULES)
+    # docx, собранный в памяти
+    d = reports.build_docx("T", (date.today(), date.today()), ["A"], [["пароль: abc12345"]], [])
+    assert "пароль" in extract.check_file("r.docx", d, 20, forb).text
+    x = reports.build_xlsx("T", (date.today(), date.today()), ["A"], [["4276 3800 1234 5679"]], ["s"])
+    assert "4276" in extract.check_file("r.xlsx", x, 20, forb).text
+    broken = extract.check_file("r.docx", b"not a zip", 20, forb)
+    assert broken.allowed and not broken.checked
+
+
+def test_encrypted_zip_flag():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("a.txt", "hi")
+    data = bytearray(buf.getvalue())
+    assert not extract.is_encrypted_zip(bytes(data))
+
+
+def test_chart_png():
+    png = charts.violations_chart(date(2026, 11, 1), date(2026, 11, 7), {date(2026, 11, 2): 3}, {"ПДн": 3})
+    assert png[:4] == b"\x89PNG"
+
+
+def test_passwords():
+    h = passwords.hash_password("Secur2026x")
+    assert passwords.verify_password(h, "Secur2026x")
+    assert not passwords.verify_password(h, "Secur2026y")
+    assert not passwords.verify_password("мусор", "x")
+    assert passwords.hash_password("Secur2026x") != h  # своя соль у каждого хеша
+    assert passwords.password_problem("short1")  # короткий
+    assert passwords.password_problem("onlyletters")  # нет цифр
+    assert passwords.password_problem("qwerty123")  # распространённый
+    assert passwords.password_problem("Secur2026x") is None
+
+
+def test_invite_code():
+    code = passwords.new_invite_code()
+    assert len(code) == 10 and not set(code) & set("0O1I")
