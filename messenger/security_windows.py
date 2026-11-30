@@ -4,7 +4,6 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -667,51 +666,11 @@ class IncidentsWindow(QDialog):
             self.show_card()
 
 
-class StatsWindow(QDialog):
-    """Форма 18. Диаграмма нарушений за период."""
+def StatsWindow(module: SecurityModule, parent=None) -> PageDialog:  # noqa: N802 — окно по образцу классов
+    """Форма 18. Статистика — панель мониторинга (отдельное окно из консоли безопасности)."""
+    from messenger.dashboard import DashboardPage
 
-    def __init__(self, module: SecurityModule, parent=None):
-        super().__init__(parent)
-        self.module = module
-        self.setWindowTitle("Статистика нарушений")
-        self.resize(1000, 560)
-        self.start = date_edit(date.today() - timedelta(days=6))
-        self.end = date_edit(date.today())
-        build = QPushButton("Построить")
-        build.clicked.connect(lambda: self.build())
-        save = QPushButton("Сохранить PNG…")
-        save.setProperty("secondary", True)
-        save.clicked.connect(lambda: self.save())
-        top = QHBoxLayout()
-        for w in (QLabel("С:"), self.start, QLabel("по:"), self.end, build, save):
-            top.addWidget(w)
-        top.addStretch()
-        self.image = QLabel()
-        self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.total = QLabel("")
-        layout = QVBoxLayout(self)
-        layout.addLayout(top)
-        layout.addWidget(self.image, 1)
-        layout.addWidget(self.total)
-        self.png = b""
-        self.build()
-
-    @guard
-    def build(self):
-        start, end = self.start.date().toPython(), self.end.date().toPython()
-        if start > end or (end - start).days > 366:
-            QMessageBox.warning(self, "Период", "Укажите период не длиннее года, начало не позже окончания")
-            return
-        self.png, total = self.module.stats_chart(start, end)
-        pix = QPixmap()
-        pix.loadFromData(self.png)
-        self.image.setPixmap(pix.scaledToWidth(960, Qt.TransformationMode.SmoothTransformation))
-        self.total.setText(f"Нарушений за период: {total}")
-
-    def save(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Сохранить диаграмму", "stats.png", "PNG (*.png)")
-        if path and self.png:
-            Path(path).write_bytes(self.png)
+    return PageDialog(DashboardPage(module), "Статистика безопасности", 1400, 880, parent)
 
 
 class ReportsWindow(QDialog):

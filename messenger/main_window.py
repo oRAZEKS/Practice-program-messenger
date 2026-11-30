@@ -24,12 +24,12 @@ from PySide6.QtWidgets import (
 )
 
 from messenger.common import ask_yes, fmt, guard
+from messenger.dashboard import DashboardPage
 from messenger.notifications import Notifier
 from messenger.security_windows import (
     AuditPage,
     IncidentsWindow,
     RulesWindow,
-    StatsWindow,
     ViolationsPage,
     violation_cells,
 )
@@ -218,7 +218,6 @@ class MainWindow(QMainWindow):
         for text, slot in (
             ("🚨 Инциденты", lambda: IncidentsWindow(m, self).exec()),
             ("🛡 DLP-правила", lambda: RulesWindow(m, self).exec()),
-            ("📈 Статистика", lambda: StatsWindow(m, self).exec()),
             ("📊 Отчёты", lambda: self.app.open_reports(self)),
             ("Консоль безопасности…", lambda: self.open_console()),
         ):
@@ -235,6 +234,8 @@ class MainWindow(QMainWindow):
         for stage, page in self.violation_pages.items():
             self.security_pages.addTab(page, STAGE_TABS[stage])
         self.security_pages.addTab(self.audit_page, "📜 Журнал аудита")
+        self.stats_page = DashboardPage(m, load=False)
+        self.security_pages.addTab(self.stats_page, "📈 Статистика")
         self.security_pages.currentChanged.connect(lambda _: self.security_tab_opened())
         tab = QWidget()
         tv = QVBoxLayout(tab)

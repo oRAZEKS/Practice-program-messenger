@@ -189,3 +189,24 @@ def test_keyword_forms():
         assert not scan(text, [rule]), text
     secret = Rule(2, "КТ", "Коммерческая тайна", "коммерческая тайна", False, None, "warn")
     assert scan("сведения составляют коммерческую тайну", [secret])
+
+
+def test_dashboard_png():
+    """Панель «Статистика» рисуется и с данными, и без них."""
+    from datetime import datetime, timedelta, timezone
+
+    from security_module.dashboard_charts import dashboard_png
+
+    start = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    series = [{"ts": start + timedelta(days=i), "block": i % 3, "warn": 1, "log": 0, "login_ok": 5, "login_fail": i % 2,
+               "messages": 10} for i in range(7)]
+    totals = {"violations": 12, "violations_prev": 8, "blocked": 4, "incidents_open": 2, "failed_logins": 3,
+              "messages": 70, "active_users": 5}
+    data = {"totals": totals, "series": series, "bucket": "day",
+            "by_action": [{"name": "block", "n": 4}], "by_category": [{"name": "ПДн", "n": 12}],
+            "top_rules": [{"name": "Паспорт РФ", "n": 4}], "top_users": [{"name": "Иванов И. И.", "n": 4}],
+            "heatmap": [{"dow": 1, "hour": 10, "n": 3}]}
+    assert dashboard_png(data, 12, 7, 60)[:4] == b"\x89PNG"
+    empty = dict(data, series=[], by_category=[], top_rules=[], top_users=[], heatmap=[],
+                 totals=dict(totals, violations=0, violations_prev=0))
+    assert dashboard_png(empty, 12, 7, 60)[:4] == b"\x89PNG"

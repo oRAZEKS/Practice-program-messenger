@@ -691,6 +691,75 @@ class Repo:
         )
         return {r["d"]: r["n"] for r in per_day}, {r["c"]: r["n"] for r in per_cat}
 
+    def dashboard_stats(self, start: datetime, end: datetime, bucket: str) -> dict:
+        """Данные панели мониторинга за интервал [start, end): показатели, ряды по времени, распределения.
+
+        bucket — шаг временных рядов: 'hour' или 'day'.
+        """
+        if bucket not in ("hour", "day"):
+            raise ValueError("bucket")
+        prev_start = start - (end - start)
+        series_sql = """
+            SELECT b.ts,
+                   (SELECT count(*) FROM dlp_violations v WHERE v.action_taken = 'block'
+                       AND v.created_at >= b.ts AND v.created_at < b.ts + ('1 ' || $3)::interval
+                       AND v.created_at >= $1 AND v.created_at < $2) AS block,
+                   (SELECT count(*) FROM dlp_violations v WHERE v.action_taken = 'warn'
+                       AND v.created_at >= b.ts AND v.created_at < b.ts + ('1 ' || $3)::interval
+                       AND v.created_at >= $1 AND v.created_at < $2) AS warn,
+                   (SELECT count(*) FROM dlp_violations v WHERE v.action_taken = 'log'
+                       AND v.created_at >= b.ts AND v.created_at < b.ts + ('1 ' || $3)::interval
+                       AND v.created_at >= $1 AND v.created_at < $2) AS log,
+                   (SELECT count(*) FROM auth_attempts a WHERE a.success
+                       AND a.created_at >= b.ts AND a.created_at < b.ts + ('1 ' || $3)::interval
+                       AND a.created_at >= $1 AND a.created_at < $2) AS login_ok,
+                   (SELECT count(*) FROM auth_attempts a WHERE NOT a.success
+                       AND a.created_at >= b.ts AND a.created_at < b.ts + ('1 ' || $3)::interval
+                       AND a.created_at >= $1 AND a.created_at < $2) AS login_fail,
+                   (SELECT count(*) FROM messages m
+                       WHERE m.created_at >= b.ts AND m.created_at < b.ts + ('1 ' || $3)::interval
+                       AND m.created_at >= $1 AND m.created_at < $2) AS messages
+            FROM generate_series(date_trunc($3, $1::timestamptz), $2::timestamptz - interval '1 second',
+                                 ('1 ' || $3)::interval) AS b(ts)
+            ORDER BY b.ts"""
+        totals = self.db.fetchrow(
+            """SELECT
+                 (SELECT count(*) FROM dlp_violations WHERE created_at >= $1 AND created_at < $2) AS violations,
+                 (SELECT count(*) FROM dlp_violations WHERE created_at >= $3 AND created_at < $1) AS violations_prev,
+                 (SELECT count(*) FROM dlp_violations WHERE action_taken = 'block'
+                     AND created_at >= $1 AND created_at < $2) AS blocked,
+                 (SELECT count(*) FROM incidents WHERE status <> 'closed') AS incidents_open,
+                 (SELECT count(*) FROM auth_attempts WHERE NOT success AND created_at >= $1 AND created_at < $2)
+                     AS failed_logins,
+                 (SELECT count(*) FROM messages WHERE created_at >= $1 AND created_at < $2) AS messages,
+                 (SELECT count(DISTINCT login) FROM auth_attempts WHERE success
+                     AND created_at >= $1 AND created_at < $2) AS active_users""",
+            start, end, prev_start,
+        )
+        window = "v.created_at >= $1 AND v.created_at < $2"
+        return {
+            "totals": totals,
+            "series": self.db.fetch(series_sql, start, end, bucket),
+            "by_action": self.db.fetch(
+                f"SELECT v.action_taken AS name, count(*) AS n FROM dlp_violations v WHERE {window} "
+                "GROUP BY 1 ORDER BY 2 DESC", start, end),
+            "by_category": self.db.fetch(
+                f"""SELECT COALESCE(r.category, 'Жалобы') AS name, count(*) AS n FROM dlp_violations v
+                    LEFT JOIN dlp_rules r ON r.id = v.rule_id WHERE {window} GROUP BY 1 ORDER BY 2 DESC""",
+                start, end),
+            "top_rules": self.db.fetch(
+                f"""SELECT COALESCE(r.name, 'Жалоба сотрудника') AS name, count(*) AS n FROM dlp_violations v
+                    LEFT JOIN dlp_rules r ON r.id = v.rule_id WHERE {window}
+                    GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 7""", start, end),
+            "top_users": self.db.fetch(
+                f"""SELECT u.full_name AS name, count(*) AS n FROM dlp_violations v JOIN users u ON u.id = v.user_id
+                    WHERE {window} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 7""", start, end),
+            "heatmap": self.db.fetch(
+                f"""SELECT extract(isodow FROM v.created_at)::int AS dow, extract(hour FROM v.created_at)::int AS hour,
+                           count(*) AS n
+                    FROM dlp_violations v WHERE {window} GROUP BY 1, 2""", start, end),
+        }
+
     def dashboard(self) -> dict:
         """Сводка для консоли специалиста по ИБ."""
         return self.db.fetchrow(

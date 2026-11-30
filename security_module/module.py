@@ -568,6 +568,16 @@ class SecurityModule:
         self.require("audit.view")
         return self.repo.dashboard()
 
+    def dashboard_stats(self, start: datetime, end: datetime, touch: bool = True) -> dict:
+        """Панель мониторинга «Статистика»: шаг ряда — час для периода до 2 суток, иначе сутки."""
+        self.require("audit.view", touch=touch)
+        if start >= end or (end - start).days > 366:
+            raise ValidationError("Укажите период не длиннее года, начало раньше окончания")
+        bucket = "hour" if end - start <= timedelta(days=2) else "day"
+        data = self.repo.dashboard_stats(start, end, bucket)
+        data.update(start=start, end=end, bucket=bucket)
+        return data
+
     def stats_chart(self, start: date, end: date) -> tuple[bytes, int]:
         self.require("audit.view")
         per_day, per_cat = self.repo.violation_stats(start, end)
