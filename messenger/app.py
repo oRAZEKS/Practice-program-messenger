@@ -1,0 +1,113 @@
+"""Контроллер приложения: переключение между окном входа и главным окном, открытие форм."""
+
+from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from messenger.admin_windows import AdminPanel
+from messenger.auth_windows import HelpDialog, LoginWindow
+from messenger.common import STYLE, SessionHandler, guard
+from messenger.main_window import MainWindow
+from messenger.security_windows import ReportsWindow, SecurityConsole
+from messenger.user_windows import AlertDialog, ChangePasswordDialog, ProfileDialog
+from security_module.module import SecurityModule
+
+
+class MessengerApp:
+    def __init__(self, module: SecurityModule):
+        self.module = module
+        self.main: MainWindow | None = None
+        self.login_window = LoginWindow(module)
+        self.login_window.logged_in.connect(self.show_main)
+        # Любая форма при завершении сессии вызывает этот обработчик (см. common.guard)
+        SessionHandler.callback = self.session_lost
+
+    def start(self) -> None:
+        self.login_window.show()
+
+    def show_main(self) -> None:
+        self.login_window.hide()
+        self.main = MainWindow(self.module, self)
+        self.main.show()
+
+    def _close_all(self) -> None:
+        """Закрывает главное окно и все открытые формы (после выхода данные не должны оставаться на экране)."""
+        for w in QApplication.topLevelWidgets():
+            if w is not self.login_window and w.isVisible():
+                w.close()
+        if self.main:
+            self.main.timer.stop()
+            self.main.deleteLater()
+            self.main = None
+
+    def logout(self) -> None:
+        self.module.logout()
+        self._close_all()
+        self.login_window.show_message("Вы вышли из системы.")
+        self.login_window.show()
+
+    def session_lost(self, reason: str) -> None:
+        """Сессия завершена (таймаут, блокировка, администратор) — возврат к окну входа."""
+        if self.main is None:
+            return
+        self._close_all()
+        self.login_window.show_message(f"{reason}. Войдите снова.")
+        self.login_window.show()
+        QMessageBox.information(self.login_window, "Сессия завершена", f"{reason}.\nВыполните вход повторно.")
+
+    # ------------------------------------------------------------------ открытие форм
+    @guard
+    def open_profile(self, parent):
+        ProfileDialog(self.module, self, parent).exec()
+
+    @guard
+    def open_change_password(self, parent):
+        ChangePasswordDialog(self.module, parent).exec()
+
+    @guard
+    def open_alert(self, parent):
+        AlertDialog(self.module, parent).exec()
+
+    @guard
+    def open_admin_panel(self, parent):
+        AdminPanel(self.module, self, parent).exec()
+
+    @guard
+    def open_security_console(self, parent):
+        SecurityConsole(self.module, self, parent).exec()
+
+    @guard
+    def open_reports(self, parent):
+        ReportsWindow(self.module, parent).exec()
+
+    def open_help(self, parent):
+        HelpDialog(parent).exec()
+
+
+def run(module: SecurityModule) -> int:
+    app = QApplication.instance() or QApplication([])
+    app.setApplicationName("Защищённый корпоративный мессенджер")
+    # Единое светлое оформление независимо от тёмной темы macOS / Windows:
+    # иначе системная тема накладывается на цвета сообщений и даёт «дымку»
+    # Русские надписи стандартных кнопок Qt («ОК», «Отмена» в диалогах ввода и выбора)
+    QLocale.setDefault(QLocale(QLocale.Language.Russian, QLocale.Country.Russia))
+    translator = QTranslator(app)
+    if translator.load("qtbase_ru", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(translator)
+    app.setStyle("Fusion")
+    palette = QPalette()
+    for role, color in ((QPalette.ColorRole.Window, "#F7F7F7"), (QPalette.ColorRole.Base, "#FFFFFF"),
+                        (QPalette.ColorRole.AlternateBase, "#F2F2F2"), (QPalette.ColorRole.Text, "#1F1F1F"),
+                        (QPalette.ColorRole.WindowText, "#1F1F1F"), (QPalette.ColorRole.ButtonText, "#1F1F1F"),
+                        (QPalette.ColorRole.Button, "#E7E6E6"), (QPalette.ColorRole.ToolTipBase, "#FFFFFF"),
+                        (QPalette.ColorRole.ToolTipText, "#1F1F1F"), (QPalette.ColorRole.PlaceholderText, "#8C8C8C"),
+                        (QPalette.ColorRole.Highlight, "#2F5496"), (QPalette.ColorRole.HighlightedText, "#FFFFFF")):
+        palette.setColor(role, QColor(color))
+    app.setPalette(palette)
+    app.setStyleSheet(STYLE)
+    controller = MessengerApp(module)
+    controller.start()
+    code = app.exec()
+    if module.user:
+        module.logout("app_closed")  # закрытие программы завершает сессию
+    return code
