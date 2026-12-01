@@ -143,10 +143,11 @@ def ask_yes(parent, title: str, text: str) -> bool:
 
 
 # ------------------------------------------------------------------ горячие клавиши
-# Справка: в Windows — F1, на macOS — Cmd+? (Cmd+Shift+/), стандартное сочетание справки в программах Mac.
+# Справка: в Windows — F1, на macOS — Cmd+/ (клавиша «/» рядом с правым Shift; можно с Shift или Option).
+# На Mac сочетание обрабатывает HelpShortcut в app.py по физической клавише — работает при любой раскладке.
 # Qt на macOS сам читает «Ctrl» как клавишу Cmd.
-HELP_SHORTCUT = "Ctrl+?" if sys.platform == "darwin" else "F1"
-HELP_SHORTCUT_TEXT = "Cmd+?" if sys.platform == "darwin" else "F1"
+HELP_SHORTCUT = "Ctrl+/" if sys.platform == "darwin" else "F1"
+HELP_SHORTCUT_TEXT = "Cmd+/ (при любой раскладке)" if sys.platform == "darwin" else "F1"
 
 
 # ------------------------------------------------------------------ плавная прокрутка

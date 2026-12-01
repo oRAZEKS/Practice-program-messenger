@@ -1,8 +1,9 @@
 """Контроллер приложения: переключение между окном входа и главным окном, открытие форм."""
 
 import logging
+import sys
 
-from PySide6.QtCore import QEvent, QLibraryInfo, QLocale, QObject, QTranslator
+from PySide6.QtCore import QEvent, QLibraryInfo, QLocale, QObject, Qt, QTranslator
 from PySide6.QtGui import QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -27,12 +28,49 @@ class QuitShortcut(QObject):
     """
 
     def eventFilter(self, obj, event):
-        if event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and \
-                event.matches(QKeySequence.StandardKey.Quit):
+        if event.type() not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            return False
+        # на Mac — и по физической клавише Q (Cmd+Й на русской раскладке тоже закрывает программу)
+        mac_q = (sys.platform == "darwin" and event.nativeVirtualKey() == 12
+                 and bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier))
+        if event.matches(QKeySequence.StandardKey.Quit) or mac_q:
             QApplication.closeAllWindows()
             QApplication.quit()
             return True
         return False
+
+
+class HelpShortcut(QObject):
+    """Справка по сочетанию клавиш при любой раскладке клавиатуры (macOS).
+
+    Клавиша определяется по физическому положению (виртуальный код клавиши «/» рядом с правым Shift),
+    а не по символу: на русской раскладке на ней «.», и обычное сочетание Cmd+/ не срабатывало.
+    Подходят Cmd+/, Cmd+Shift+/ (Cmd+?) и Cmd+Option+/.
+    """
+
+    MAC_SLASH_KEY = 44  # kVK_ANSI_Slash
+
+    def __init__(self, controller: "MessengerApp"):
+        super().__init__(QApplication.instance())
+        self.controller = controller
+        self.opened = False
+
+    def eventFilter(self, obj, event):
+        if event.type() not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            return False
+        cmd = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)  # на macOS Qt называет Cmd «Control»
+        if not cmd or event.nativeVirtualKey() != self.MAC_SLASH_KEY:
+            return False
+        if event.type() == QEvent.Type.ShortcutOverride:
+            event.accept()  # не даём сработать обычному сочетанию меню — справку откроем один раз ниже
+            return True
+        if not self.opened:
+            self.opened = True
+            try:
+                self.controller.open_help(QApplication.activeWindow())
+            finally:
+                self.opened = False
+        return True
 
 
 class MessengerApp:
@@ -145,6 +183,10 @@ def run(module: SecurityModule) -> int:
     quit_shortcut = QuitShortcut(app)
     app.installEventFilter(quit_shortcut)
     controller = MessengerApp(module)
+    help_shortcut = None
+    if sys.platform == "darwin":
+        help_shortcut = HelpShortcut(controller)
+        app.installEventFilter(help_shortcut)
     controller.start()
     code = app.exec()
     if module.user:
@@ -152,6 +194,8 @@ def run(module: SecurityModule) -> int:
     # Явная уборка объектов Qt до завершения Python: иначе на macOS порядок уничтожения окон, значка
     # в строке меню и самого приложения может привести к аварийному завершению (Segmentation fault).
     app.removeEventFilter(quit_shortcut)
+    if help_shortcut:
+        app.removeEventFilter(help_shortcut)
     if Notifier.tray:
         Notifier.tray.hide()
         Notifier.tray.deleteLater()
