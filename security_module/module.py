@@ -363,8 +363,10 @@ class SecurityModule:
         return self.repo.my_incidents(user["id"])
 
     # ================================================================== администрирование
-    def users(self, search: str = "") -> list[dict]:
-        self.require("users.manage")
+    def users(self, search: str = "", touch: bool = True) -> list[dict]:
+        """Пользователи с состоянием: заблокирован администратором, временно заблокирован после неудачных
+        попыток входа (до какого времени и сколько попыток) или активен."""
+        self.require("users.manage", touch=touch)
         return self.repo.users_list(search.strip())
 
     def create_invite(self, role: str) -> str:
@@ -442,6 +444,8 @@ class SecurityModule:
         target = self.repo.user_by_login(login.strip())
         if not target:
             raise ValidationError("Пользователь не найден")
+        if self.repo.is_member(group_id, target["id"]):
+            raise ValidationError(f"{target['full_name']} уже состоит в этой группе")
         self.repo.add_member(group_id, target["id"])
         self.repo.audit(user["id"], "group_member_added", group=group_id, target=target["login"])
 

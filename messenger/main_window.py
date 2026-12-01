@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from messenger.common import ask_yes, fmt, guard, smooth_scrolling
+from messenger.common import HELP_SHORTCUT, ask_yes, fmt, guard, smooth_scrolling
 from messenger.dashboard import DashboardPage
 from messenger.notifications import Notifier
 from messenger.security_windows import (
@@ -200,7 +200,7 @@ class MainWindow(QMainWindow):
             self._action(service, "Отчёты", lambda: self.app.open_reports(self))
 
         help_menu = self.menuBar().addMenu("Справка")
-        self._action(help_menu, "Справка по системе", lambda: self.app.open_help(self), "F1")
+        self._action(help_menu, "Справка по системе", lambda: self.app.open_help(self), HELP_SHORTCUT)
 
     def _action(self, menu: QMenu, text: str, slot, shortcut: str | None = None) -> QAction:
         action = QAction(text, self)

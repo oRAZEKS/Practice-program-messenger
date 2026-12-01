@@ -4,6 +4,8 @@ import functools
 import logging
 from datetime import date, datetime
 
+import sys
+
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -138,6 +140,13 @@ def ask_yes(parent, title: str, text: str) -> bool:
     box.setEscapeButton(no)
     box.exec()
     return box.clickedButton() is yes
+
+
+# ------------------------------------------------------------------ горячие клавиши
+# Справка: в Windows — F1, на macOS — Cmd+? (Cmd+Shift+/), стандартное сочетание справки в программах Mac.
+# Qt на macOS сам читает «Ctrl» как клавишу Cmd.
+HELP_SHORTCUT = "Ctrl+?" if sys.platform == "darwin" else "F1"
+HELP_SHORTCUT_TEXT = "Cmd+?" if sys.platform == "darwin" else "F1"
 
 
 # ------------------------------------------------------------------ плавная прокрутка

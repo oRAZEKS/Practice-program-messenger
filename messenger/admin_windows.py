@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
 
 from messenger.common import ask_yes, fill_table, guard, make_table, selected_key, smooth_scrolling
 from security_module.constants import ROLE_RU, SETTING_LIMITS
@@ -66,6 +67,19 @@ class AdminPanel(QDialog):
         layout.addLayout(grid)
 
 
+def user_status(r: dict) -> str:
+    """Состояние учётной записи для таблицы пользователей."""
+    if r["is_blocked"]:
+        return f"Заблокирован администратором: {r['block_reason'] or 'причина не указана'}"
+    if r["temp_locked"]:
+        until = r["locked_until"].astimezone().strftime("%H:%M")
+        return (f"Временно заблокирован до {until}. Причина: неправильно ввёл пароль "
+                f"{r['failed_attempts']} раз подряд")
+    if r["failed_attempts"]:
+        return f"Активен (неудачных попыток входа: {r['failed_attempts']})"
+    return "Активен"
+
+
 class UsersWindow(QDialog):
     """Форма 8. Управление пользователями."""
 
@@ -93,11 +107,20 @@ class UsersWindow(QDialog):
         layout.addWidget(self.search)
         layout.addWidget(self.table)
         layout.addLayout(buttons)
+        hint = QLabel("Статус обновляется автоматически. «Разблокировать» снимает и блокировку администратора, "
+                      "и временную блокировку после неудачных попыток входа.")
+        hint.setProperty("muted", True)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         self.reload()
+        self.timer = QTimer(self)  # статус «временно заблокирован» появляется и снимается сам
+        self.timer.timeout.connect(lambda: self.reload(touch=False))
+        self.timer.start(5000)
 
     @guard
-    def reload(self):
-        rows = self.module.users(self.search.text())
+    def reload(self, touch: bool = True):
+        rows = self.module.users(self.search.text(), touch=touch)
+        selected = selected_key(self.table)
         self.rows = {r["id"]: r for r in rows}
         fill_table(
             self.table,
@@ -106,7 +129,7 @@ class UsersWindow(QDialog):
                     r["full_name"],
                     r["login"],
                     r["role_name"],
-                    f"Заблокирован: {r['block_reason']}" if r["is_blocked"] else "Активен",
+                    user_status(r),
                     r["online"],
                     r["created_at"],
                 ]
@@ -114,6 +137,12 @@ class UsersWindow(QDialog):
             ],
             [r["id"] for r in rows],
         )
+        for i, r in enumerate(rows):  # заблокированные — красным, временно заблокированные — оранжевым
+            color = "#C00000" if r["is_blocked"] else "#C55A11" if r["temp_locked"] else None
+            if color:
+                self.table.item(i, 3).setForeground(QColor(color))
+            if r["id"] == selected:
+                self.table.selectRow(i)
 
     def _selected(self):
         uid = selected_key(self.table)
@@ -234,7 +263,8 @@ class GroupsWindow(QDialog):
         left.addWidget(self.groups)
         left.addWidget(new)
         right = QVBoxLayout()
-        right.addWidget(QLabel("<b>Участники</b>"))
+        self.members_title = QLabel("<b>Участники</b>")
+        right.addWidget(self.members_title)
         right.addWidget(self.members)
         right.addWidget(add)
         right.addWidget(remove)
@@ -244,12 +274,19 @@ class GroupsWindow(QDialog):
         self.reload()
 
     @guard
-    def reload(self):
+    def reload(self, select: int | None = None):
+        """Список групп с числом участников; выбранная группа остаётся выбранной после обновления."""
+        select = select if select is not None else self._group()
+        self.groups.blockSignals(True)  # не перерисовывать участников на каждой строке
         self.groups.clear()
         for g in self.module.groups():
             item = QListWidgetItem(f"#{g['title']} ({g['members']})")
             item.setData(Qt.ItemDataRole.UserRole, g["id"])
             self.groups.addItem(item)
+            if g["id"] == select:
+                self.groups.setCurrentItem(item)
+        self.groups.blockSignals(False)
+        self.show_members()
 
     def _group(self):
         item = self.groups.currentItem()
@@ -260,36 +297,43 @@ class GroupsWindow(QDialog):
         self.members.clear()
         gid = self._group()
         if gid is None:
+            self.members_title.setText("<b>Участники</b>")
             return
-        for m in self.module.group_members(gid):
+        members = self.module.group_members(gid)
+        for m in members:
             item = QListWidgetItem(f"{m['full_name']} ({m['login']})")
             item.setData(Qt.ItemDataRole.UserRole, m["id"])
             self.members.addItem(item)
+        self.members_title.setText(f"<b>Участники: {len(members)}</b>")
 
     @guard
     def create(self):
         title, ok = QInputDialog.getText(self, "Новая группа", "Название группы:")
         if ok:
-            self.module.create_group(title)
-            self.reload()
+            gid = self.module.create_group(title)
+            self.reload(select=gid)  # новая группа сразу выбрана — можно добавлять участников
 
     @guard
     def add(self):
         gid = self._group()
         if gid is None:
             return
-        logins = [u["login"] for u in self.module.users() if not u["is_blocked"]]
+        in_group = {m["login"] for m in self.module.group_members(gid)}
+        logins = [u["login"] for u in self.module.users() if not u["is_blocked"] and u["login"] not in in_group]
+        if not logins:
+            QMessageBox.information(self, "Группа", "Все активные пользователи уже в этой группе")
+            return
         login, ok = QInputDialog.getItem(self, "Добавить участника", "Логин:", logins, 0, False)
         if ok:
             self.module.add_member(gid, login)
-            self.show_members()
+            self.reload()  # обновить и состав, и число участников в списке групп
 
     @guard
     def remove(self):
         gid, item = self._group(), self.members.currentItem()
         if gid is not None and item and ask_yes(self, "Группа", f"Исключить {item.text()}?"):
             self.module.remove_member(gid, item.data(Qt.ItemDataRole.UserRole))
-            self.show_members()
+            self.reload()
 
 
 class SettingsWindow(QDialog):

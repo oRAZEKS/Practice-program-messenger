@@ -15,7 +15,7 @@ from security_module.auditfmt import describe, event_name
 from security_module.crypto import Cipher
 from security_module.db import Database
 from security_module.dlp import Rule
-from security_module.passwords import hash_password, new_invite_code
+from security_module.passwords import hash_password, new_invite_code, verify_password
 
 # Папка со скриптами БД; в собранном .exe файлы распаковываются во временную папку sys._MEIPASS
 DB_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / "db"
@@ -52,7 +52,11 @@ class Repo:
 
     # ------------------------------------------------------------ инициализация
     def init_db(self, test_passwords: dict[str, str]) -> list[str]:
-        """Создаёт таблицы, начальные данные и тестовых пользователей."""
+        """Создаёт таблицы, начальные данные и тестовых пользователей.
+
+        Повторный запуск безопасен: данные сохраняются, а пароли тестовых пользователей
+        приводятся к значениям из .env.
+        """
         self.db.script((DB_DIR / "schema.sql").read_text(encoding="utf-8"))
         self.db.script((DB_DIR / "seed.sql").read_text(encoding="utf-8"))
         created = []
@@ -64,7 +68,14 @@ class Repo:
         ]
         for login, name, role in test_users:
             password = test_passwords.get(login)
-            if not password or self.user_by_login(login):
+            if not password:
+                continue
+            existing = self.user_by_login(login)
+            if existing:
+                # пароль тестового пользователя приводится к значению из .env (например, после смены политики)
+                if not verify_password(existing["password_hash"], password):
+                    self.set_password(existing["id"], hash_password(password))
+                    created.append(f"{login} (пароль обновлён)")
                 continue
             uid = self.create_user(login, name, role, hash_password(password))
             self.db.execute(
@@ -169,7 +180,8 @@ class Repo:
         """Список пользователей для панели администратора (с поиском по ФИО и логину)."""
         return self.db.fetch(
             """SELECT u.id, u.login, u.full_name, u.is_blocked, u.block_reason, u.created_at, r.code AS role,
-                      r.name AS role_name,
+                      r.name AS role_name, u.failed_attempts, u.locked_until,
+                      COALESCE(u.locked_until > now(), false) AS temp_locked,
                       EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.ended_at IS NULL) AS online
                FROM users u JOIN roles r ON r.id = u.role_id
                WHERE $1 = '' OR u.full_name ILIKE '%' || $1 || '%' OR u.login ILIKE '%' || $1 || '%'

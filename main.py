@@ -72,7 +72,7 @@ def main() -> int:
     repo = Repo(db, Cipher(cfg.encryption_key))
     if args.init_db:
         created = repo.init_db(cfg.test_passwords)
-        print("База данных готова. Созданы тестовые пользователи:", ", ".join(created) or "нет (уже существуют)")
+        print("База данных готова. Тестовые пользователи:", ", ".join(created) or "без изменений")
         return 0
 
     from messenger.app import run

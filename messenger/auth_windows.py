@@ -1,6 +1,9 @@
 """Окна входа, регистрации и справки."""
 
+import sys
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -14,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from messenger.common import PasswordHint, guard
+from messenger.common import HELP_SHORTCUT, HELP_SHORTCUT_TEXT, PasswordHint, guard
 from security_module.constants import APP_NAME, APP_VERSION, AUTHOR, LOGIN_MAX, LOGIN_MIN
 from security_module.passwords import MAX_PASSWORD_LENGTH
 from security_module.module import SecurityError, SecurityModule
@@ -55,6 +58,8 @@ class LoginWindow(QWidget):
         btn_reg.clicked.connect(lambda: self.do_register())
         btn_help = QPushButton("Справка")
         btn_help.setProperty("secondary", True)
+        btn_help.setToolTip(f"Справка по системе ({HELP_SHORTCUT_TEXT})")
+        btn_help.setShortcut(QKeySequence(HELP_SHORTCUT))  # F1 в Windows, Cmd+? на Mac — и в окне входа
         btn_help.clicked.connect(lambda: HelpDialog(self).exec())
 
         buttons = QHBoxLayout()
@@ -187,8 +192,16 @@ class HelpDialog(QDialog):
         <h3>Администратор</h3>
         <p>«Сервис → Панель администратора»: пользователи, инвайт-коды, группы, настройки безопасности, отчёты.</p>
         <h3>Специалист по ИБ</h3>
-        <p>«Сервис → Консоль безопасности»: нарушения, DLP-правила, журнал аудита, инциденты, статистика, отчёты.
-           О новых нарушениях сообщает строка состояния главного окна.</p>
+        <p>Вкладка «🛡 Безопасность» главного окна: нарушения («Новые», «В работе», «Закрытые»), журнал аудита,
+           статистика; кнопки «Инциденты», «DLP-правила», «Отчёты», «Консоль безопасности».
+           О новых нарушениях сообщают всплывающие уведомления и число в названии вкладки.</p>
+        <h3>Горячие клавиши</h3>
+        <ul>
+          <li>{HELP_SHORTCUT_TEXT} — эта справка;</li>
+          <li>Enter — отправить сообщение, Shift+Enter — новая строка;</li>
+          <li>{"Cmd" if sys.platform == "darwin" else "Ctrl"}+Shift+L — выйти из системы (сменить пользователя);</li>
+          <li>{"Cmd+Q" if sys.platform == "darwin" else "Ctrl+Q"} — закрыть программу.</li>
+        </ul>
         <hr><p>Автор: <b>{AUTHOR}</b><br>
         ЧОУ ВО «Московский университет им. С.Ю. Витте», 09.03.03 «Прикладная информатика», 2026</p>""")
         close = QPushButton("Закрыть")
