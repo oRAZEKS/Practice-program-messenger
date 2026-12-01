@@ -16,9 +16,15 @@ class Config:
 
 
 def app_dir() -> Path:
-    """Папка приложения: рядом с main.py, а для собранного .exe — рядом с исполняемым файлом."""
+    """Папка приложения: рядом с main.py; для main.exe — рядом с exe;
+    для SecureMessenger.app на macOS — папка, в которой лежит .app (там же .env и logs)."""
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
+        exe = Path(sys.executable).resolve()
+        if sys.platform == "darwin":
+            for parent in exe.parents:  # .../SecureMessenger.app/Contents/MacOS/SecureMessenger
+                if parent.suffix == ".app":
+                    return parent.parent
+        return exe.parent
     return Path(__file__).resolve().parent.parent
 
 

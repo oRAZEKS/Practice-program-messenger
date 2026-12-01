@@ -4,6 +4,17 @@
 Номер текущей версии задаётся в `security_module/constants.py` (`APP_VERSION`) и отображается
 в заголовке окон, в верхней строке главного окна, в справке и по команде `python main.py --version`.
 
+## [1.6.4] — 2026-12-01
+
+### Добавлено
+- Сборка на GitHub Actions для двух систем: Windows — `main.exe`, macOS — `SecureMessenger.app`
+  (архив `SecureMessenger-macOS.zip`, Apple Silicon). Обе — во вкладке Actions → Artifacts.
+- `build_app.sh` — сборка приложения для macOS на своём компьютере.
+
+### Изменено
+- Собранное приложение macOS ищет `.env` и пишет журналы `logs/` в папке, где лежит `SecureMessenger.app`
+  (раньше — внутри пакета приложения).
+
 ## [1.6.3] — 2026-12-01
 
 ### Изменено

@@ -44,7 +44,8 @@ messenger/                    СИСТЕМА ОБМЕНА СООБЩЕНИЯМИ
 tests/                        модульные тесты (pytest)
 setup.cfg                     настройки проверки стиля PEP 8 (flake8)
 build_exe.bat                 сборка main.exe (Windows)
-.github/workflows/            автоматическая сборка main.exe на GitHub
+build_app.sh                  сборка SecureMessenger.app (macOS)
+.github/workflows/            автоматическая сборка для Windows и macOS на GitHub
 ```
 
 ## Окна приложения (19 форм)
@@ -112,10 +113,14 @@ Windows: то же самое, PostgreSQL — с сайта postgresql.org, ок
 
 Для демонстрации переписки запустите программу два раза (два окна) и войдите под разными сотрудниками.
 
-## Исполняемый файл (.exe)
+## Сборка программы (Windows и macOS)
 
 - **Windows:** `build_exe.bat` → `dist\main.exe`; рядом с ним положить `.env`.
-- **GitHub:** при каждом push в `main` workflow `build-exe` собирает `main.exe`; файл — во вкладке **Actions → build-exe → Artifacts**.
+- **macOS:** `./build_app.sh` → `dist/SecureMessenger.app`; `.env` положить рядом с `.app`.
+- **GitHub:** при каждом push в `main` workflow `build` собирает обе версии: `main-exe-windows` (main.exe)
+  и `SecureMessenger-macos` (SecureMessenger-macOS.zip) — вкладка **Actions → build → Artifacts**.
+- Приложение для macOS не подписано сертификатом Apple: при первом запуске — правый щелчок по
+  `SecureMessenger.app` → «Открыть» → «Открыть».
 
 ## Используемые библиотеки
 
@@ -129,6 +134,6 @@ Windows: то же самое, PostgreSQL — с сайта postgresql.org, ок
 | matplotlib | диаграмма нарушений |
 | python-dotenv | загрузка .env |
 | pytest | тесты |
-| PyInstaller | сборка .exe (только для сборки) |
+| PyInstaller | сборка main.exe и SecureMessenger.app (только для сборки) |
 
 Обновление до последних стабильных версий: `pip install -U -r requirements.in && pip freeze > requirements.txt`.
