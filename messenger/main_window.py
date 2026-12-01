@@ -36,6 +36,8 @@ from messenger.security_windows import (
 from security_module.constants import APP_NAME, APP_VERSION, ROLE_RU
 from security_module.module import SecurityModule
 
+MY_BUBBLE = "#D7F2DF"
+THEIR_BUBBLE = "#FFFFFF"
 STAGE_TABS = {"new": "⚠ Новые", "in_work": "🔧 В работе", "closed": "✅ Закрытые"}
 DONE_RU = {"block": "заблокировано", "warn": "отправлено с предупреждением", "log": "записано в журнал"}
 POLL_MS = 3000  # период фонового обновления переписки, мс
@@ -98,6 +100,7 @@ class MainWindow(QMainWindow):
         self.header = QLabel("Выберите собеседника слева")
         self.header.setProperty("title", True)
         self.messages = QListWidget()
+        self.messages.setObjectName("chat")  # мягкий серо-зелёный фон переписки (стиль — в common.STYLE)
         smooth_scrolling(self.messages)
         self.messages.setWordWrap(True)
         self.messages.setSpacing(4)
@@ -112,6 +115,7 @@ class MainWindow(QMainWindow):
         self.input.setFixedHeight(80)
         self.input.submitted.connect(lambda: self.send())
         self.btn_send = QPushButton("Отправить")
+        self.btn_send.setProperty("accent", True)  # главная кнопка окна — зелёная
         self.btn_send.clicked.connect(lambda: self.send())
         self.btn_file = QPushButton("📎 Файл")
         self.btn_file.setProperty("secondary", True)
@@ -359,6 +363,11 @@ class MainWindow(QMainWindow):
         self.header.setText(("Группа #" if kind == "g" else "") + title)
         self.set_input_enabled(True)
         self.load_messages(touch=True)
+        # переписка прочитана — сразу убрать «● N» и полужирный шрифт у собеседника, не дожидаясь обновления
+        item.setText(item.text().split("  ●")[0])
+        font = item.font()
+        font.setBold(False)
+        item.setFont(font)
 
     @guard
     def load_messages(self, touch: bool = False):
@@ -385,7 +394,8 @@ class MainWindow(QMainWindow):
                 mark += "  ✓✓ прочитано" if r["read_at"] else "  ✓ доставлено"
             item = QListWidgetItem(f"{'Вы' if mine else r['sender']} · {fmt(r['created_at'])}{mark}\n{text}")
             item.setData(Qt.ItemDataRole.UserRole, r)
-            item.setBackground(QColor("#DDEBF7" if mine else "#F2F2F2"))
+            # мягкие цвета, не утомляющие глаза: свои — светло-мятные, чужие — белые на серо-зелёном фоне
+            item.setBackground(QColor(MY_BUBBLE if mine else THEIR_BUBBLE))
             item.setForeground(QColor("#1F1F1F"))  # тёмный текст на светлом фоне при любой теме системы
             if mine:
                 item.setTextAlignment(Qt.AlignmentFlag.AlignRight)

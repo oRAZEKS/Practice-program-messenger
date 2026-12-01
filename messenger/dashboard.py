@@ -12,7 +12,7 @@ os.environ.setdefault("QT_API", "pyside6")  # matplotlib должен испол
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
-from PySide6.QtCore import QDate, QDateTime, QTime, QTimer  # noqa: E402
+from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QComboBox,
     QDateTimeEdit,
@@ -86,6 +86,7 @@ class DashboardPage(QWidget):
         self.module = module
         self.data: dict | None = None
         self.setObjectName("dashboard")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)  # тёмный фон и у верхней строки
         self.setStyleSheet(DARK)
 
         self.range = QComboBox()

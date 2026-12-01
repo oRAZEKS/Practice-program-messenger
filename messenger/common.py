@@ -32,6 +32,11 @@ QPushButton:hover { background: #3A64B0; }
 QPushButton:disabled { background: #A6A6A6; }
 QPushButton[secondary="true"] { background: #E7E6E6; color: #222; }
 QPushButton[danger="true"] { background: #C00000; }
+QPushButton[accent="true"] { background: #2E9E5B; font-weight: bold; }
+QPushButton[accent="true"]:hover { background: #26864D; }
+QPushButton[accent="true"]:pressed { background: #1F6F40; }
+QPushButton[accent="true"]:disabled { background: #A6A6A6; }
+QListWidget#chat { background: #EEF2EF; border: 1px solid #DCE3DE; border-radius: 6px; }
 QLineEdit, QPlainTextEdit, QComboBox, QDateEdit, QSpinBox {
     padding: 5px; border: 1px solid #BFBFBF; border-radius: 4px; }
 QListWidget, QTableWidget, QTextBrowser { border: 1px solid #D9D9D9; }
@@ -128,8 +133,8 @@ def selected_key(table: QTableWidget):
     return table.item(row, 0).data(Qt.ItemDataRole.UserRole)
 
 
-def ask_yes(parent, title: str, text: str) -> bool:
-    """Вопрос с кнопками «Да» / «Нет» (надписи заданы явно, не зависят от языка системы)."""
+def question_box(parent, title: str, text: str) -> tuple[QMessageBox, object]:
+    """Окно вопроса с кнопками «Да» / «Нет» (надписи заданы явно, не зависят от языка системы)."""
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle(title)
@@ -138,6 +143,11 @@ def ask_yes(parent, title: str, text: str) -> bool:
     no = box.addButton("Нет", QMessageBox.ButtonRole.NoRole)
     box.setDefaultButton(no)  # по умолчанию — безопасный вариант
     box.setEscapeButton(no)
+    return box, yes
+
+
+def ask_yes(parent, title: str, text: str) -> bool:
+    box, yes = question_box(parent, title, text)
     box.exec()
     return box.clickedButton() is yes
 
@@ -184,11 +194,16 @@ class _WheelAnimator(QObject):
     def eventFilter(self, obj, event):
         if event.type() != QEvent.Type.Wheel:
             return False
-        if not event.pixelDelta().isNull() or event.modifiers() != Qt.KeyboardModifier.NoModifier:
-            self.target = None
-            return False  # тачпад уже плавный (и с инерцией), Shift/Ctrl — стандартное поведение
         delta = event.angleDelta().y()
-        if not delta:
+        # Жесты тачпада (и инерция после них) приходят частыми мелкими событиями с фазой прокрутки,
+        # точным смещением в точках или «нецелым» шагом колёсика. Их нельзя анимировать: каждая новая
+        # анимация перезапускала предыдущую, и прокрутка дёргалась. Такие события отдаём Qt как есть.
+        trackpad = (event.phase() != Qt.ScrollPhase.NoScrollPhase or not event.pixelDelta().isNull()
+                    or delta % 120 != 0)
+        if trackpad or not delta or event.modifiers() != Qt.KeyboardModifier.NoModifier:
+            if self.anim.state() == QPropertyAnimation.State.Running:
+                self.anim.stop()  # жест после колёсика — останавливаем анимацию, чтобы не спорить с ним
+            self.target = None
             return False
         bar = self.view.verticalScrollBar()
         running = self.anim.state() == QPropertyAnimation.State.Running

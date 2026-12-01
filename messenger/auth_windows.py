@@ -37,10 +37,11 @@ class LoginWindow(QWidget):
         title = QLabel("Вход в систему")
         title.setProperty("title", True)
         subtitle = QLabel(
-            "Служебная переписка защищена модулем безопасности:\n"
+            "Служебная переписка защищена модулем безопасности: "
             "все сообщения проверяются и хранятся в зашифрованном виде."
         )
         subtitle.setProperty("muted", True)
+        subtitle.setWordWrap(True)  # раньше текст обрезался по ширине окна
         self.login = QLineEdit(placeholderText="Логин")
         self.password = QLineEdit(placeholderText="Пароль")
         self.login.setMaxLength(LOGIN_MAX)

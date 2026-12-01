@@ -271,7 +271,14 @@ class Notifier(QObject):
     def _relayout(self, animate: bool = True) -> None:
         for i, t in enumerate(self.toasts):
             target = self._position(i, t)
-            t.move_to(target) if animate else t.move(target)
+            if animate:
+                t.move_to(target)
+            else:
+                # окно изменило размер (в том числе при первом показе): незаконченный выезд останавливаем,
+                # иначе анимация довозила карточку к старому месту и уведомления налезали друг на друга
+                t.slide.stop()
+                if not t.closing:
+                    t.move(target)
 
     def _remove(self, toast: Toast) -> None:
         if toast in self.toasts:

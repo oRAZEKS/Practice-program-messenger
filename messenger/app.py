@@ -155,8 +155,8 @@ class MessengerApp:
         HelpDialog(parent).exec()
 
 
-def run(module: SecurityModule) -> int:
-    app = QApplication.instance() or QApplication([])
+def configure_app(app: QApplication) -> None:
+    """Оформление программы: русский язык стандартных кнопок Qt, стиль Fusion, светлая палитра, стили окон."""
     app.setApplicationName("Защищённый корпоративный мессенджер")
     # Единое светлое оформление независимо от тёмной темы macOS / Windows:
     # иначе системная тема накладывается на цвета сообщений и даёт «дымку»
@@ -176,6 +176,11 @@ def run(module: SecurityModule) -> int:
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
     app.setStyleSheet(STYLE)
+
+
+def run(module: SecurityModule) -> int:
+    app = QApplication.instance() or QApplication([])
+    configure_app(app)
     # Программа завершается явно: закрытием окна входа или главного окна (см. closeEvent).
     # Автоматический выход «после закрытия последнего окна» отключён: при смене пользователя главное окно
     # закрывается раньше, чем открывается окно входа, и Qt мог завершить программу.

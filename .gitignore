@@ -19,3 +19,6 @@ dist/
 .idea/
 .vscode/
 .DS_Store
+
+# Локальный скрипт скриншотов для отчёта (в репозиторий не входит)
+tools/make_screenshots.py
