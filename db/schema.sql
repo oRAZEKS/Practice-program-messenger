@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS roles (
     name        VARCHAR(100) NOT NULL              -- название для интерфейса
 );
 
--- 2. Права доступа к функциям бота
+-- 2. Права доступа к функциям системы
 CREATE TABLE IF NOT EXISTS permissions (
     id          SERIAL PRIMARY KEY,
     code        VARCHAR(64)  NOT NULL UNIQUE,
