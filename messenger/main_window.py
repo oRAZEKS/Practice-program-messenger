@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QKeyEvent, QKeySequence
+from PySide6.QtCore import QPointF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QIcon, QKeyEvent, QKeySequence, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -41,6 +43,49 @@ THEIR_BUBBLE = "#FFFFFF"
 STAGE_TABS = {"new": "⚠ Новые", "in_work": "🔧 В работе", "closed": "✅ Закрытые"}
 DONE_RU = {"block": "заблокировано", "warn": "отправлено с предупреждением", "log": "записано в журнал"}
 POLL_MS = 3000  # период фонового обновления переписки, мс
+TICK_SENT = "#8A8F98"  # серая галочка — доставлено
+TICK_READ = "#3390EC"  # синие две галочки — прочитано (как в Telegram)
+TICK_SIZE = QSize(20, 14)
+
+
+def tick_icon(read: bool) -> QIcon:
+    """Отметка у своего сообщения: одна галочка — доставлено, две галочки «одна в другой» — прочитано.
+
+    Рисуется вектором с двойной плотностью пикселей, чтобы на экранах Retina линии были чёткими.
+    """
+    ratio = 2
+    pix = QPixmap(TICK_SIZE.width() * ratio, TICK_SIZE.height() * ratio)
+    pix.setDevicePixelRatio(ratio)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(TICK_READ if read else TICK_SENT), 1.7)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    # первая галочка: короткий штрих вниз и длинный вверх
+    first = QPainterPath(QPointF(2, 7.5))
+    first.lineTo(5.5, 11)
+    first.lineTo(12.5, 3)
+    p.drawPath(first)
+    if read:
+        # вторая галочка сдвинута вправо; её короткий штрих прячется под первой — получается «галочка в галочке»
+        second = QPainterPath(QPointF(8.5, 9.5))
+        second.lineTo(10, 11)
+        second.lineTo(17, 3)
+        p.drawPath(second)
+    p.end()
+    return QIcon(pix)
+
+
+class MessageDelegate(QStyledItemDelegate):
+    """У своих сообщений отметка о доставке/прочтении стоит справа вверху, рядом со временем."""
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index):
+        super().initStyleOption(option, index)
+        if not option.icon.isNull():
+            option.decorationPosition = QStyleOptionViewItem.Position.Right
+            option.decorationAlignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -108,6 +153,9 @@ class MainWindow(QMainWindow):
         # Контекстное меню и двойной щелчок по файлу работают без выделения.
         self.messages.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.messages.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.messages.setItemDelegate(MessageDelegate(self.messages))
+        self.messages.setIconSize(TICK_SIZE)
+        self.tick_sent, self.tick_read = tick_icon(False), tick_icon(True)
         self.messages.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.messages.customContextMenuRequested.connect(self.message_menu)
         self.messages.itemDoubleClicked.connect(self.download_item)
@@ -390,9 +438,13 @@ class MainWindow(QMainWindow):
                 if r["check_status"] == "unchecked":
                     text += "\n⚠ содержимое не проверено"
             mark = "  ⚠ отправлено с предупреждением" if r["dlp_status"] == "warned" else ""
+            tick = None
             if mine and kind == "u":
-                mark += "  ✓✓ прочитано" if r["read_at"] else "  ✓ доставлено"
+                mark += "  · прочитано" if r["read_at"] else "  · доставлено"
+                tick = self.tick_read if r["read_at"] else self.tick_sent
             item = QListWidgetItem(f"{'Вы' if mine else r['sender']} · {fmt(r['created_at'])}{mark}\n{text}")
+            if tick:
+                item.setIcon(tick)
             item.setData(Qt.ItemDataRole.UserRole, r)
             # мягкие цвета, не утомляющие глаза: свои — светло-мятные, чужие — белые на серо-зелёном фоне
             item.setBackground(QColor(MY_BUBBLE if mine else THEIR_BUBBLE))
