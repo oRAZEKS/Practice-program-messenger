@@ -487,17 +487,18 @@ class MainWindow(QMainWindow):
                 image = self.image_for(r)
                 if image is not None:
                     thumb = self.thumbnail(image)
-                    text = f"🖼 {r['file_name']} ({size}) — двойной щелчок, чтобы открыть"
+                    text = ""  # у фото только миниатюра: имя, размер и «Сохранить…» — в окне просмотра
                 else:
                     text = f"📎 {r['file_name']} ({size}) — двойной щелчок, чтобы скачать"
                 if r["check_status"] == "unchecked":
-                    text += "\n⚠ содержимое не проверено"
+                    text = "\n".join(t for t in (text, "⚠ содержимое не проверено") if t)
             mark = "  ⚠ отправлено с предупреждением" if r["dlp_status"] == "warned" else ""
             tick = None
             if mine and kind == "u":
                 mark += "  · прочитано" if r["read_at"] else "  · доставлено"
                 tick = self.tick_read if r["read_at"] else self.tick_sent
-            item = QListWidgetItem(f"{'Вы' if mine else r['sender']} · {fmt(r['created_at'])}{mark}\n{text}")
+            header = f"{'Вы' if mine else r['sender']} · {fmt(r['created_at'])}{mark}"
+            item = QListWidgetItem(f"{header}\n{text}" if text else header)
             if tick:
                 item.setIcon(tick)
             if thumb:
