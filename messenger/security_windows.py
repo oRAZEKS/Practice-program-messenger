@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from messenger import theme
 from messenger.common import fill_table, fmt, guard, make_table, selected_key
 from security_module.auditfmt import describe, event_name
 from security_module.constants import (
@@ -462,7 +463,8 @@ class CheckTextDialog(QDialog):
     def run(self):
         findings = self.module.check_text(self.text.toPlainText())
         if not findings:
-            self.result_view.setHtml("<p style='color:#548235'><b>Совпадений с активными правилами нет.</b></p>")
+            ok = theme.color("ok")
+            self.result_view.setHtml(f"<p style='color:{ok}'><b>Совпадений с активными правилами нет.</b></p>")
             return
         rows = "".join(
             f"<li><b>{f.rule.name}</b> ({f.rule.category}): <code>{f.masked}</code> → {ACTION_RU[f.rule.action]}</li>"

@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from messenger import theme
+
 # вид уведомления: (цвет полосы и значка, значок)
 KINDS = {
     "message": ("#2F5496", "✉"),
@@ -81,7 +83,8 @@ class Toast(QWidget):
         card = QFrame(self)
         card.setObjectName("toastCard")
         card.setStyleSheet(
-            f"""#toastCard {{ background: #FFFFFF; border: 1px solid #E3E3E3; border-left: 4px solid {color};
+            f"""#toastCard {{ background: {theme.color('toast_bg')}; border: 1px solid {theme.color('toast_border')};
+                             border-left: 4px solid {color};
                              border-radius: 10px; }}
                 QLabel {{ background: transparent; border: none; }}"""
         )
@@ -98,17 +101,18 @@ class Toast(QWidget):
             f"background: {color}; color: white; border-radius: 16px; font-size: 15px; font-weight: bold;"
         )
         head = QLabel(title)
-        head.setStyleSheet("font-weight: bold; font-size: 13px; color: #1F1F1F;")
+        head.setStyleSheet(f"font-weight: bold; font-size: 13px; color: {theme.color('toast_title')};")
         body = QLabel(text)
         body.setWordWrap(True)
-        body.setStyleSheet("color: #595959; font-size: 12px;")
+        body.setStyleSheet(f"color: {theme.color('toast_text')}; font-size: 12px;")
         close = QPushButton("✕")
         close.setFixedSize(22, 22)
         close.setCursor(Qt.CursorShape.ArrowCursor)
         close.setToolTip("Закрыть")
         close.setStyleSheet(
-            "QPushButton { background: transparent; color: #8C8C8C; padding: 0; font-size: 12px; }"
-            "QPushButton:hover { color: #1F1F1F; background: #F0F0F0; border-radius: 11px; }"
+            f"QPushButton {{ background: transparent; color: {theme.color('muted')}; padding: 0; font-size: 12px; }}"
+            f"QPushButton:hover {{ color: {theme.color('text')}; background: {theme.color('hover')};"
+            " border-radius: 11px; }"
         )
         close.clicked.connect(lambda: self.dismiss("закрыто крестиком"))
 

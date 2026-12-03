@@ -1,6 +1,7 @@
 """Личный кабинет пользователя, смена пароля, сообщение об инциденте."""
 
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from messenger import theme
 from messenger.common import PasswordHint, fill_table, fmt, guard, make_table
 from security_module.passwords import MAX_PASSWORD_LENGTH
 from security_module.constants import ALERT_TYPES, ROLE_RU, SEVERITY_RU, STATUS_RU
@@ -27,7 +29,7 @@ class ProfileDialog(QDialog):
         super().__init__(parent)
         self.module, self.app = module, app
         self.setWindowTitle("Личный кабинет")
-        self.resize(620, 560)
+        self.resize(620, 640)
         data = module.profile()
         u, st = data["user"], data["stats"]
 
@@ -92,6 +94,21 @@ class ProfileDialog(QDialog):
             )
             mv.addWidget(t2)
             layout.addWidget(mine)
+        look = QGroupBox("Оформление")
+        lf = QFormLayout(look)
+        self.theme_box = QComboBox()
+        for code, name in theme.MODES.items():
+            self.theme_box.addItem(name, code)
+        self.theme_box.setCurrentIndex(list(theme.MODES).index(theme.mode()))
+        self.theme_box.currentIndexChanged.connect(
+            lambda _i: theme.apply(QApplication.instance(), self.theme_box.currentData(), save=True))
+        lf.addRow("Тема:", self.theme_box)
+        hint = QLabel("Тема сохраняется на этом компьютере. «Как в системе» — вслед за темой macOS / Windows.")
+        hint.setProperty("muted", True)
+        hint.setWordWrap(True)
+        lf.addRow(hint)
+        layout.addWidget(look)
+
         buttons = QHBoxLayout()
         change = QPushButton("Сменить пароль")
         change.clicked.connect(lambda: app.open_change_password(self))
@@ -116,7 +133,7 @@ class ChangePasswordDialog(QDialog):
             f.setEchoMode(QLineEdit.EchoMode.Password)
             f.setMaxLength(MAX_PASSWORD_LENGTH)
         self.error = QLabel("")
-        self.error.setStyleSheet("color: #C00000;")
+        self.error.setProperty("error", True)  # красный цвет — из темы оформления
         form = QFormLayout(self)
         form.addRow("Текущий пароль:", self.old)
         form.addRow("Новый пароль:", self.new)

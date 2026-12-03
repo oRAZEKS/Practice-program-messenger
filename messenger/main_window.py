@@ -5,11 +5,11 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QColor,
     QCursor,
     QFont,
     QFontMetrics,
-    QIcon,
     QImage,
     QKeyEvent,
     QKeySequence,
@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from messenger import theme
 from messenger.common import HELP_SHORTCUT, ask_yes, fmt, guard, smooth_scrolling
 from messenger.dashboard import DashboardPage
 from messenger.notifications import Notifier
@@ -53,24 +54,17 @@ from security_module.constants import APP_NAME, APP_VERSION, ROLE_RU
 from security_module.extract import is_image_name
 from security_module.module import SecurityError, SecurityModule, SessionExpired
 
-MY_BUBBLE = "#DDF3E4"  # свои сообщения — мягкий мятный
-THEIR_BUBBLE = "#FFFFFF"
-MY_BORDER = "#CBE8D4"
-THEIR_BORDER = "#E3E8E5"
-META_TEXT = "#6B7280"  # кто и когда — мелкий серый
-BODY_TEXT = "#1F2937"  # текст сообщения — тёмно-серый, мягче чистого чёрного
 STAGE_TABS = {"new": "⚠ Новые", "in_work": "🔧 В работе", "closed": "✅ Закрытые"}
 DONE_RU = {"block": "заблокировано", "warn": "отправлено с предупреждением", "log": "записано в журнал"}
 POLL_MS = 3000  # период фонового обновления переписки, мс
-TICK_SENT = "#8A8F98"  # серая галочка — доставлено
-TICK_READ = "#3390EC"  # синие две галочки — прочитано (как в Telegram)
 TICK_SIZE = QSize(20, 14)
 IMAGE_ROLE = Qt.ItemDataRole.UserRole + 1  # миниатюра картинки у сообщения с фото
 MINE_ROLE = Qt.ItemDataRole.UserRole + 2  # своё сообщение (пузырь справа)
+TICK_ROLE = Qt.ItemDataRole.UserRole + 3  # отметка своего сообщения: "sent" — доставлено, "read" — прочитано
 THUMB_W, THUMB_H = 300, 220  # наибольший размер миниатюры в переписке, точки
 
 
-def tick_icon(read: bool) -> QIcon:
+def tick_icon(read: bool) -> QPixmap:
     """Отметка у своего сообщения: одна галочка — доставлено, две галочки «одна в другой» — прочитано.
 
     Рисуется вектором с двойной плотностью пикселей, чтобы на экранах Retina линии были чёткими.
@@ -81,7 +75,7 @@ def tick_icon(read: bool) -> QIcon:
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor(TICK_READ if read else TICK_SENT), 1.7)
+    pen = QPen(QColor(theme.color("tick_read" if read else "tick_sent")), 1.7)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)
@@ -97,7 +91,7 @@ def tick_icon(read: bool) -> QIcon:
         second.lineTo(17, 3)
         p.drawPath(second)
     p.end()
-    return QIcon(pix)
+    return pix
 
 
 class MessageDelegate(QStyledItemDelegate):
@@ -114,6 +108,13 @@ class MessageDelegate(QStyledItemDelegate):
     def __init__(self, view):
         super().__init__(view)
         self.view = view
+        self.ticks: dict[tuple[str, bool], QPixmap] = {}  # галочки, нарисованные цветами каждой темы
+
+    def tick_pixmap(self, read: bool) -> QPixmap:
+        key = (theme.current(), read)
+        if key not in self.ticks:
+            self.ticks[key] = tick_icon(read)
+        return self.ticks[key]
 
     @staticmethod
     def thumb_size(pix: QPixmap) -> QSize:
@@ -134,8 +135,8 @@ class MessageDelegate(QStyledItemDelegate):
         head_font, body_font = self.fonts()
         hfm, bfm = QFontMetrics(head_font), QFontMetrics(body_font)
         header, _, body = (index.data(Qt.ItemDataRole.DisplayRole) or "").partition("\n")
-        icon = index.data(Qt.ItemDataRole.DecorationRole)
-        tick_w = TICK_SIZE.width() + 4 if isinstance(icon, QIcon) and not icon.isNull() else 0
+        tick = index.data(TICK_ROLE)
+        tick_w = TICK_SIZE.width() + 4 if tick else 0
         pix = index.data(IMAGE_ROLE)
         thumb = self.thumb_size(pix) if pix else QSize(0, 0)
         mine = bool(index.data(MINE_ROLE))
@@ -168,7 +169,7 @@ class MessageDelegate(QStyledItemDelegate):
             tx = left + inner_w - thumb.width() if mine else left
             thumb_rect = QRect(tx, y + self.GAP + 2, thumb.width(), thumb.height())
         return {"bubble": bubble, "head": head_rect, "header": header, "body": body_rect, "text": body,
-                "thumb": thumb_rect, "pix": pix, "icon": icon if tick_w else None, "mine": mine,
+                "thumb": thumb_rect, "pix": pix, "tick": tick, "mine": mine,
                 "fonts": (head_font, body_font), "flags": flags, "row_h": height + 4}
 
     def sizeHint(self, option, index):
@@ -180,21 +181,22 @@ class MessageDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.setBrush(QColor(MY_BUBBLE if g["mine"] else THEIR_BUBBLE))
-        painter.setPen(QPen(QColor(MY_BORDER if g["mine"] else THEIR_BORDER), 1))
+        painter.setBrush(QColor(theme.color("my_bubble" if g["mine"] else "their_bubble")))
+        painter.setPen(QPen(QColor(theme.color("my_border" if g["mine"] else "their_border")), 1))
         painter.drawRoundedRect(g["bubble"].toRectF().adjusted(0.5, 0.5, -0.5, -0.5), self.RADIUS, self.RADIUS)
 
         head_font, body_font = g["fonts"]
         painter.setFont(head_font)
-        painter.setPen(QColor(META_TEXT))
+        painter.setPen(QColor(theme.color("meta")))
         painter.drawText(g["head"], int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), g["header"])
-        if g["icon"]:
+        if g["tick"]:
             h = g["head"]
-            g["icon"].paint(painter, QRect(h.right() - TICK_SIZE.width() + 1, h.center().y() - TICK_SIZE.height() // 2,
-                                           TICK_SIZE.width(), TICK_SIZE.height()))
+            pix = self.tick_pixmap(g["tick"] == "read")
+            painter.drawPixmap(QRect(h.right() - TICK_SIZE.width() + 1, h.center().y() - TICK_SIZE.height() // 2,
+                                     TICK_SIZE.width(), TICK_SIZE.height()), pix)
         if g["text"]:
             painter.setFont(body_font)
-            painter.setPen(QColor(BODY_TEXT))
+            painter.setPen(QColor(theme.color("body")))
             painter.drawText(g["body"], g["flags"], g["text"])
         if g["pix"]:
             clip = QPainterPath()
@@ -261,8 +263,6 @@ class MainWindow(QMainWindow):
         self.messages.setItemDelegate(MessageDelegate(self.messages))
         self.messages.setResizeMode(QListWidget.ResizeMode.Adjust)  # пузыри перестраиваются по ширине окна
         self.messages.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.messages.setIconSize(TICK_SIZE)
-        self.tick_sent, self.tick_read = tick_icon(False), tick_icon(True)
         self.images: dict[int, QImage | None] = {}  # расшифрованные фото переписки (None — показать нельзя)
         self.viewer_open = False
         self.messages.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -361,8 +361,31 @@ class MainWindow(QMainWindow):
         if m.allowed_reports():
             self._action(service, "Отчёты", lambda: self.app.open_reports(self))
 
+        view = self.menuBar().addMenu("Вид")
+        themes = view.addMenu("Тема оформления")
+        group = QActionGroup(self)
+        self.theme_actions: dict[str, QAction] = {}
+        for code, name in theme.MODES.items():
+            action = QAction(name, self, checkable=True)
+            action.setMenuRole(QAction.MenuRole.NoRole)
+            action.triggered.connect(lambda _checked=False, c=code: self.choose_theme(c))
+            group.addAction(action)
+            themes.addAction(action)
+            self.theme_actions[code] = action
+        self.theme_actions[theme.mode()].setChecked(True)
+        theme.changed.connect(self.on_theme_changed)
+
         help_menu = self.menuBar().addMenu("Справка")
         self._action(help_menu, "Справка по системе", lambda: self.app.open_help(self), HELP_SHORTCUT)
+
+    def choose_theme(self, code: str):
+        theme.apply(QApplication.instance(), code, save=True)
+
+    def on_theme_changed(self, _name: str):
+        """Тема сменилась (из меню, личного кабинета или вместе с системой) — перерисовать переписку."""
+        if theme.mode() in self.theme_actions:
+            self.theme_actions[theme.mode()].setChecked(True)
+        self.messages.viewport().update()
 
     def _action(self, menu: QMenu, text: str, slot, shortcut: str | None = None) -> QAction:
         action = QAction(text, self)
@@ -557,11 +580,11 @@ class MainWindow(QMainWindow):
             tick = None
             if mine and kind == "u":
                 mark += "  · прочитано" if r["read_at"] else "  · доставлено"
-                tick = self.tick_read if r["read_at"] else self.tick_sent
+                tick = "read" if r["read_at"] else "sent"
             header = f"{'Вы' if mine else r['sender']} · {fmt(r['created_at'])}{mark}"
             item = QListWidgetItem(f"{header}\n{text}" if text else header)
             if tick:
-                item.setIcon(tick)
+                item.setData(TICK_ROLE, tick)
             item.setData(MINE_ROLE, mine)
             if thumb:
                 item.setData(IMAGE_ROLE, thumb)
@@ -589,7 +612,7 @@ class MainWindow(QMainWindow):
             self.new_violations += len(fresh)
             v = fresh[0]
             self.status.setText(f"⚠ Новых нарушений: {self.new_violations}")
-            self.status.setStyleSheet("color: #C00000; font-weight: bold;")
+            self.status.setStyleSheet(f"color: {theme.color('error')}; font-weight: bold;")
             self.console_action.setText(f"Консоль безопасности ({self.new_violations})")
             if self.tabs:
                 self.tabs.setTabText(1, f"🛡 Безопасность ({self.new_violations})")

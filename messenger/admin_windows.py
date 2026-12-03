@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 
+from messenger import theme
 from messenger.common import ask_yes, fill_table, guard, make_table, selected_key, smooth_scrolling
 from security_module.constants import ROLE_RU, SETTING_LIMITS
 from security_module.module import SecurityModule
@@ -138,7 +139,7 @@ class UsersWindow(QDialog):
             [r["id"] for r in rows],
         )
         for i, r in enumerate(rows):  # заблокированные — красным, временно заблокированные — оранжевым
-            color = "#C00000" if r["is_blocked"] else "#C55A11" if r["temp_locked"] else None
+            color = theme.color("error") if r["is_blocked"] else theme.color("warn") if r["temp_locked"] else None
             if color:
                 self.table.item(i, 3).setForeground(QColor(color))
             if r["id"] == selected:

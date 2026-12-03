@@ -4,12 +4,13 @@ import logging
 import sys
 
 from PySide6.QtCore import QEvent, QLibraryInfo, QLocale, QObject, Qt, QTranslator
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette
+from PySide6.QtGui import QFont, QKeySequence
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from messenger.admin_windows import AdminPanel
 from messenger.auth_windows import HelpDialog, LoginWindow
-from messenger.common import STYLE, SessionHandler, guard
+from messenger import theme
+from messenger.common import SessionHandler, guard
 from messenger.main_window import MainWindow
 from messenger.notifications import Notifier
 from messenger.security_windows import ReportsWindow, SecurityConsole
@@ -156,10 +157,10 @@ class MessengerApp:
 
 
 def configure_app(app: QApplication) -> None:
-    """Оформление программы: русский язык стандартных кнопок Qt, стиль Fusion, светлая палитра, стили окон."""
+    """Оформление программы: русский язык стандартных кнопок Qt, стиль Fusion, шрифт, тема оформления."""
     app.setApplicationName("Защищённый корпоративный мессенджер")
-    # Единое светлое оформление независимо от тёмной темы macOS / Windows:
-    # иначе системная тема накладывается на цвета сообщений и даёт «дымку»
+    # Цвета задаёт сама программа (messenger/theme.py), а не системная тема macOS / Windows:
+    # иначе системная палитра смешивается с цветами окон и даёт «дымку»
     # Русские надписи стандартных кнопок Qt («ОК», «Отмена» в диалогах ввода и выбора)
     QLocale.setDefault(QLocale(QLocale.Language.Russian, QLocale.Country.Russia))
     translator = QTranslator(app)
@@ -176,16 +177,9 @@ def configure_app(app: QApplication) -> None:
         font = QFont()
         font.setFamilies(["Noto Sans", "DejaVu Sans"])
         app.setFont(font)
-    palette = QPalette()
-    for role, color in ((QPalette.ColorRole.Window, "#F5F7FA"), (QPalette.ColorRole.Base, "#FFFFFF"),
-                        (QPalette.ColorRole.AlternateBase, "#F6F8FB"), (QPalette.ColorRole.Text, "#1F2937"),
-                        (QPalette.ColorRole.WindowText, "#1F2937"), (QPalette.ColorRole.ButtonText, "#1F2937"),
-                        (QPalette.ColorRole.Button, "#EEF1F5"), (QPalette.ColorRole.ToolTipBase, "#FFFFFF"),
-                        (QPalette.ColorRole.ToolTipText, "#1F1F1F"), (QPalette.ColorRole.PlaceholderText, "#8C8C8C"),
-                        (QPalette.ColorRole.Highlight, "#3767B1"), (QPalette.ColorRole.HighlightedText, "#FFFFFF")):
-        palette.setColor(role, QColor(color))
-    app.setPalette(palette)
-    app.setStyleSheet(STYLE)
+    # Тема оформления (светлая / тёмная / как в системе) — выбор пользователя сохраняется на этом компьютере
+    theme.apply(app)
+    theme.follow_system(app)
 
 
 def run(module: SecurityModule) -> int:

@@ -49,7 +49,7 @@ class LoginWindow(QWidget):
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.returnPressed.connect(lambda: self.do_login())
         self.message = QLabel("")
-        self.message.setStyleSheet("color: #C00000;")
+        self.message.setProperty("error", True)  # красный цвет — из темы оформления
         self.message.setWordWrap(True)
 
         btn_login = QPushButton("Войти")
@@ -129,7 +129,7 @@ class RegisterDialog(QDialog):
             f.setMaxLength(MAX_PASSWORD_LENGTH)
         hint = PasswordHint(self.password, module.password_min_length())
         self.error = QLabel("")
-        self.error.setStyleSheet("color: #C00000;")
+        self.error.setProperty("error", True)  # красный цвет — из темы оформления
         self.error.setWordWrap(True)
 
         form = QFormLayout()

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from messenger import theme
 from security_module.db import DatabaseError
 from security_module.module import SecurityError, SessionExpired
 from security_module.passwords import password_checks
@@ -25,53 +26,8 @@ from security_module.passwords import password_checks
 log = logging.getLogger(__name__)
 
 # Единый стиль приложения (Qt Style Sheets)
-# Оформление: спокойные цвета, скругления, крупнее шрифт и больше «воздуха» — чтобы меньше уставали глаза.
-# Основной цвет — приглушённый синий, текст — тёмно-серый вместо чистого чёрного.
-STYLE = """
-QWidget { font-size: 14px; }
-QPushButton { padding: 7px 16px; border-radius: 8px; background: #3767B1; color: white; border: none;
-    font-weight: 600; }
-QPushButton:hover { background: #2F5A9C; }
-QPushButton:pressed { background: #284E87; }
-QPushButton:disabled { background: #B8BEC6; color: #F3F4F6; }
-QPushButton[secondary="true"] { background: #EEF1F5; color: #1F2937; border: 1px solid #D5DBE3; }
-QPushButton[secondary="true"]:hover { background: #E3E8EF; }
-QPushButton[danger="true"] { background: #D64545; }
-QPushButton[danger="true"]:hover { background: #BF3B3B; }
-QPushButton[accent="true"] { background: #2E9E5B; }
-QPushButton[accent="true"]:hover { background: #26864D; }
-QPushButton[accent="true"]:pressed { background: #1F6F40; }
-QPushButton[accent="true"]:disabled { background: #B8BEC6; }
-QListWidget#chat { background: #EEF2EF; border: 1px solid #DCE3DE; border-radius: 10px; }
-QLineEdit, QPlainTextEdit, QComboBox, QDateEdit, QDateTimeEdit, QSpinBox {
-    padding: 6px 8px; border: 1px solid #D0D5DD; border-radius: 8px; background: #FFFFFF;
-    selection-background-color: #C9DAF3; selection-color: #1F2937; }
-QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateEdit:focus, QDateTimeEdit:focus, QSpinBox:focus {
-    border: 1px solid #3767B1; }
-QListWidget, QTableWidget, QTextBrowser { border: 1px solid #E1E5EA; border-radius: 8px; background: #FFFFFF; }
-QListWidget::item { padding: 6px 6px; border-radius: 6px; }
-QListWidget::item:hover { background: #F1F5FA; }
-QListWidget::item:selected { background: #E3ECF8; color: #1F2937; }
-QTableWidget { gridline-color: #EEF1F4; selection-background-color: #E3ECF8; selection-color: #1F2937; }
-QHeaderView::section { background: #F1F4F8; color: #374151; padding: 6px 8px; border: none;
-    border-bottom: 1px solid #E1E5EA; font-weight: 600; }
-QTabWidget::pane { border: 1px solid #E1E5EA; border-radius: 8px; top: -1px; background: #FFFFFF; }
-QTabBar::tab { background: transparent; color: #4B5563; padding: 8px 14px; border: none;
-    border-bottom: 2px solid transparent; }
-QTabBar::tab:hover { color: #1F2937; }
-QTabBar::tab:selected { color: #1F3864; border-bottom: 2px solid #3767B1; font-weight: 600; }
-QScrollBar:vertical { width: 10px; background: transparent; margin: 0; }
-QScrollBar:horizontal { height: 10px; background: transparent; margin: 0; }
-QScrollBar::handle:vertical { background: #C7CDD4; border-radius: 4px; min-height: 32px; margin: 2px; }
-QScrollBar::handle:horizontal { background: #C7CDD4; border-radius: 4px; min-width: 32px; margin: 2px; }
-QScrollBar::handle:hover { background: #A9B1BB; }
-QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
-QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QToolTip { background: #1F2937; color: #FFFFFF; border: none; padding: 6px 8px; border-radius: 6px; }
-QLabel[title="true"] { font-size: 19px; font-weight: 600; color: #1F2937; }
-QLabel[muted="true"] { color: #6B7280; }
-QLabel[stat="true"] { font-size: 24px; font-weight: 600; color: #3767B1; }
-"""
+# Таблица стилей и цвета тем — в messenger/theme.py
+
 
 
 class SessionHandler:
@@ -288,9 +244,9 @@ class PasswordHint(QLabel):
         lines = []
         for label, ok in password_checks(password, self.min_length):
             if not password:
-                lines.append(f"<span style='color:#7F7F7F'>• {label}</span>")
+                lines.append(f"<span style='color:{theme.color('muted')}'>• {label}</span>")
             elif ok:
-                lines.append(f"<span style='color:#548235'>✓ {label}</span>")
+                lines.append(f"<span style='color:{theme.color('ok')}'>✓ {label}</span>")
             else:
-                lines.append(f"<span style='color:#C00000'>✗ {label}</span>")
+                lines.append(f"<span style='color:{theme.color('error')}'>✗ {label}</span>")
         self.setText("Пароль:<br>" + "<br>".join(lines))
