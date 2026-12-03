@@ -5,6 +5,7 @@
 """
 
 import os
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -12,7 +13,8 @@ os.environ.setdefault("QT_API", "pyside6")  # matplotlib должен испол
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
-from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer  # noqa: E402
+from PySide6.QtCore import QDate, QDateTime, QRectF, Qt, QTime, QTimer  # noqa: E402
+from PySide6.QtGui import QImage, QPainter, QPixmap  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QComboBox,
     QDateTimeEdit,
@@ -72,12 +74,53 @@ def qdatetime(value: datetime) -> QDateTime:
     return QDateTime(QDate(value.year, value.month, value.day), QTime(value.hour, value.minute))
 
 
+SCROLL_QUIET_S = 1.5  # автообновление ждёт, пока пользователь не перестанет листать панель
+
+
 class Canvas(FigureCanvasQTAgg):
-    """Холст графиков, который не забирает себе прокрутку: колёсико и жесты тачпада уходят
-    области прокрутки (иначе страница не листалась, пока курсор над графиками)."""
+    """Холст графиков для панели внутри области прокрутки.
+
+    - Не забирает себе прокрутку: колёсико и жесты тачпада уходят области прокрутки
+      (иначе страница не листалась, пока курсор над графиками).
+    - Готовая картинка хранится как QPixmap. Стандартный холст matplotlib при каждой перерисовке
+      (а при прокрутке это десятки раз в секунду) заново копирует пиксели из буфера Agg в QImage —
+      на экране Retina это мегабайты на кадр, и прокрутка дёргалась. Теперь копирование делается
+      один раз после отрисовки графиков, а при прокрутке выводится уже готовый QPixmap.
+    """
+
+    def __init__(self, figure):
+        super().__init__(figure)
+        self._pixmap: QPixmap | None = None
 
     def wheelEvent(self, event):
         event.ignore()
+
+    def draw(self):
+        self._pixmap = None  # графики перерисованы — старая картинка больше не годится
+        super().draw()
+
+    def _cached_pixmap(self) -> QPixmap:
+        if self._pixmap is None:
+            buf = self.buffer_rgba()
+            height, width = buf.shape[0], buf.shape[1]
+            image = QImage(buf, width, height, QImage.Format.Format_RGBA8888).copy()
+            image.setDevicePixelRatio(self.device_pixel_ratio)
+            self._pixmap = QPixmap.fromImage(image)
+        return self._pixmap
+
+    def paintEvent(self, event):
+        self._draw_idle()  # если запрошена перерисовка графиков — выполнить её
+        if not hasattr(self, "renderer"):
+            return
+        pixmap = self._cached_pixmap()
+        rect = event.rect()
+        ratio = pixmap.devicePixelRatio()
+        source = QRectF(rect.x() * ratio, rect.y() * ratio, rect.width() * ratio, rect.height() * ratio)
+        painter = QPainter(self)
+        try:
+            painter.drawPixmap(QRectF(rect), pixmap, source)
+        finally:
+            painter.end()
 
 
 class DashboardPage(QWidget):
@@ -141,13 +184,16 @@ class DashboardPage(QWidget):
         self.scroll.setStyleSheet(f"QScrollArea {{ background: {BG}; border: none; }}")
         self.scroll.viewport().setStyleSheet(f"background: {BG};")
         smooth_scrolling(self.scroll)
+        self.last_scroll = 0.0
+        self.pending = False  # отложенное автообновление уже запланировано
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.note_scroll())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.addLayout(bar)
         layout.addWidget(self.scroll, 1)
 
         self.auto = QTimer(self)
-        self.auto.timeout.connect(lambda: self.reload(touch=False))
+        self.auto.timeout.connect(lambda: self.auto_reload())
         self.redraw_timer = QTimer(self)  # перерисовка после изменения размера окна (не на каждый пиксель)
         self.redraw_timer.setSingleShot(True)
         self.redraw_timer.timeout.connect(lambda: self.draw())
@@ -175,6 +221,26 @@ class DashboardPage(QWidget):
         self.auto.stop()
         if sec:
             self.auto.start(sec * 1000)
+
+    def note_scroll(self):
+        self.last_scroll = time.monotonic()
+
+    def auto_reload(self):
+        """Автообновление не перерисовывает графики посреди прокрутки — иначе панель замирает
+        на время отрисовки. Если пользователь только что листал, обновление переносится."""
+        if not self.auto.isActive() or not self.isVisible():
+            return  # автообновление выключили или страницу закрыли, пока ждали
+        wait = SCROLL_QUIET_S - (time.monotonic() - self.last_scroll)
+        if wait > 0:
+            if not self.pending:
+                self.pending = True
+                QTimer.singleShot(int(wait * 1000) + 50, self.retry_auto_reload)
+            return
+        self.reload(touch=False)
+
+    def retry_auto_reload(self):
+        self.pending = False
+        self.auto_reload()
 
     @guard
     def reload(self, touch: bool = True):

@@ -48,12 +48,12 @@ build_app.sh                  сборка SecureMessenger.app (macOS)
 .github/workflows/            автоматическая сборка для Windows и macOS на GitHub
 ```
 
-## Окна приложения (19 форм)
+## Окна приложения (20 форм)
 
 1. Вход · 2. Регистрация по инвайт-коду · 3. Главное окно (переписка) · 4. Личный кабинет · 5. Смена пароля ·
 6. Сообщение об инциденте · 7. Панель администратора · 8. Пользователи · 9. Инвайт-коды · 10. Группы ·
 11. Настройки безопасности · 12. Консоль безопасности · 13. DLP-правила · 14. Новое правило ·
-15. Проверка текста · 16. Журнал аудита · 17. Инциденты · 18. Статистика · 19. Отчёты · а также «Справка по системе» с ФИО автора.
+15. Проверка текста · 16. Журнал аудита · 17. Инциденты · 18. Статистика · 19. Отчёты · 20. Справка по системе с ФИО автора.
 
 ## Сценарии использования
 
@@ -83,8 +83,9 @@ brew services start postgresql@16
 echo 'export PATH="/opt/homebrew/opt/postgresql@16/bin:$PATH"' >> ~/.zprofile && source ~/.zprofile
 createdb secure_messenger
 
-# 2. Зависимости
-cd <папка проекта>
+# 2. Исходный код и зависимости
+git clone https://github.com/oRAZEKS/Practice-program-messenger.git
+cd Practice-program-messenger
 python3.13 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt

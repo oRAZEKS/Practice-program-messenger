@@ -176,7 +176,10 @@ def smooth_scrolling(view) -> None:
         view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         view.verticalScrollBar().setSingleStep(24)
-    QScroller.grabGesture(view.viewport(), QScroller.ScrollerGestureType.TouchGesture)
+    if sys.platform != "darwin":
+        # Сенсорных экранов у Mac нет, а включённые жесты касания заставляют macOS присылать окну события
+        # касаний трекпада параллельно с прокруткой — на краях страницы прокрутка от этого подвисала.
+        QScroller.grabGesture(view.viewport(), QScroller.ScrollerGestureType.TouchGesture)
     view.viewport().installEventFilter(_WheelAnimator(view))
 
 
@@ -200,9 +203,14 @@ class _WheelAnimator(QObject):
         # анимация перезапускала предыдущую, и прокрутка дёргалась. Такие события отдаём Qt как есть.
         trackpad = (event.phase() != Qt.ScrollPhase.NoScrollPhase or not event.pixelDelta().isNull()
                     or delta % 120 != 0)
-        if trackpad or not delta or event.modifiers() != Qt.KeyboardModifier.NoModifier:
+        if trackpad and event.modifiers() == Qt.KeyboardModifier.NoModifier:
             if self.anim.state() == QPropertyAnimation.State.Running:
                 self.anim.stop()  # жест после колёсика — останавливаем анимацию, чтобы не спорить с ним
+            self.target = None
+            return self.scroll_by_pixels(event)
+        if trackpad or not delta or event.modifiers() != Qt.KeyboardModifier.NoModifier:
+            if self.anim.state() == QPropertyAnimation.State.Running:
+                self.anim.stop()
             self.target = None
             return False
         bar = self.view.verticalScrollBar()
@@ -213,6 +221,27 @@ class _WheelAnimator(QObject):
         self.anim.setStartValue(bar.value())
         self.anim.setEndValue(self.target)
         self.anim.start()
+        return True
+
+    def scroll_by_pixels(self, event) -> bool:
+        """Жест тачпада: сдвигаем полосы прокрутки ровно на смещение жеста и всегда «съедаем» событие.
+
+        Если отдать событие Qt, то на самом верху или внизу страницы полоса прокрутки не может сдвинуться,
+        событие уходит родительским окнам, и вся инерционная «хвостовая» часть жеста обрабатывается
+        впустую — прокрутка подвисала, пока инерция не закончится.
+        """
+        pixels = event.pixelDelta()
+        if pixels.isNull():  # тачпад без точного смещения — переводим «щелчки» в точки
+            angle = event.angleDelta()
+            dx, dy = angle.x() / 120 * SCROLL_STEP_PX / 3, angle.y() / 120 * SCROLL_STEP_PX / 3
+        else:
+            dx, dy = pixels.x(), pixels.y()
+        if dy:
+            bar = self.view.verticalScrollBar()
+            bar.setValue(bar.value() - round(dy))
+        if dx:
+            bar = self.view.horizontalScrollBar()
+            bar.setValue(bar.value() - round(dx))
         return True
 
 
