@@ -314,6 +314,7 @@ class MainWindow(QMainWindow):
         cv = QVBoxLayout(central)
         cv.addLayout(top)
         self.tabs: QTabWidget | None = None
+        self.stage_counts: dict | None = None  # числа на вкладках этапов — чтобы не перерисовывать зря
         if module.has("audit.view"):
             # Специалисту по ИБ нарушения и журнал аудита доступны сразу — отдельной вкладкой главного окна
             self.tabs = QTabWidget()
@@ -403,7 +404,7 @@ class MainWindow(QMainWindow):
         m = self.module
         quick = QHBoxLayout()
         for text, slot in (
-            ("🚨 Инциденты", lambda: IncidentsWindow(m, self).exec()),
+            ("🚨 Инциденты", lambda: self.open_incidents()),
             ("🛡 DLP-правила", lambda: RulesWindow(m, self).exec()),
             ("📊 Отчёты", lambda: self.app.open_reports(self)),
             ("Консоль безопасности…", lambda: self.open_console()),
@@ -416,6 +417,8 @@ class MainWindow(QMainWindow):
         # Нарушения разнесены по этапам разбора: новые → в работе → закрытые (каждое — только на одной вкладке)
         self.violation_pages = {stage: ViolationsPage(m, load=False, stage=stage) for stage in STAGE_TABS}
         self.violations_page = self.violation_pages["new"]
+        for page in self.violation_pages.values():
+            page.stage_changed.connect(lambda: self.update_stage_titles())
         self.audit_page = AuditPage(m, load=False)
         self.security_pages = QTabWidget()
         for stage, page in self.violation_pages.items():
@@ -443,10 +446,27 @@ class MainWindow(QMainWindow):
 
     @guard
     def update_stage_titles(self):
-        """Названия вкладок с числом нарушений: «⚠ Новые (3)», «🔧 В работе (1)», «✅ Закрытые (5)»."""
-        counts = self.module.violation_counts(touch=False)
+        """Названия вкладок с числом нарушений: «⚠ Новые (3)», «🔧 В работе (1)», «✅ Закрытые (5)».
+
+        Вызывается при каждом фоновом обновлении (раз в 3 с), поэтому числа меняются сразу, когда
+        нарушение берут в работу или закрывают — в этом окне, в консоли или на другом компьютере.
+        Если изменилось число на открытой сейчас вкладке этапа, её таблица тоже обновляется.
+        """
+        counts = dict(self.module.violation_counts(touch=False))
+        if counts == self.stage_counts:
+            return
+        before, self.stage_counts = self.stage_counts, counts
         for i, stage in enumerate(STAGE_TABS):
             self.security_pages.setTabText(i, f"{STAGE_TABS[stage]} ({counts[stage]})")
+        page = self.security_pages.currentWidget()
+        if before is not None and self.tabs and self.tabs.currentIndex() == 1:
+            for stage, stage_page in self.violation_pages.items():
+                if stage_page is page and before.get(stage) != counts[stage]:
+                    page.reload()
+
+    def open_incidents(self):
+        IncidentsWindow(self.module, self).exec()
+        self.update_stage_titles()  # инциденты могли взять в работу или закрыть — числа на вкладках сразу
 
     def reset_violation_counter(self):
         self.new_violations = 0
@@ -602,6 +622,8 @@ class MainWindow(QMainWindow):
         self.load_messages(touch=False)
         if self.module.user and self.module.has("audit.view"):
             self.check_violations()
+            if self.module.user and self.tabs:
+                self.update_stage_titles()
 
     @guard
     def check_violations(self):

@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -176,6 +176,8 @@ class ViolationsPage(QWidget):
     load=False — данные загружаются при первом открытии вкладки, а не при входе в программу.
     """
 
+    stage_changed = Signal()  # нарушение перешло на другой этап (создан или изменён инцидент)
+
     def __init__(self, module: SecurityModule, parent=None, load: bool = True, stage: str = ""):
         super().__init__(parent)
         self.module = module
@@ -295,6 +297,7 @@ class ViolationsPage(QWidget):
         iid = self.module.incident_from_violation(vid)
         IncidentsWindow(self.module, self, select=iid).exec()
         self.reload()
+        self.stage_changed.emit()
 
 
 class PageDialog(QDialog):
