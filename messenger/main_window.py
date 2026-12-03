@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
+    QCursor,
     QIcon,
     QImage,
     QKeyEvent,
@@ -17,7 +18,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSplitter,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -41,6 +40,7 @@ from PySide6.QtWidgets import (
 from messenger.common import HELP_SHORTCUT, ask_yes, fmt, guard, smooth_scrolling
 from messenger.dashboard import DashboardPage
 from messenger.notifications import Notifier
+from messenger.photo_viewer import PhotoViewer
 from messenger.security_windows import (
     AuditPage,
     IncidentsWindow,
@@ -145,62 +145,6 @@ class MessageDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class ImageViewer(QDialog):
-    """Просмотр фото из переписки в отдельном окне: картинка по размеру окна и кнопка «Сохранить…»."""
-
-    def __init__(self, image: QImage, name: str, save, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(name)
-        self.image = image
-        avail = parent.screen().availableGeometry().size() * 0.85 if parent else QSize(1200, 800)
-        self.picture = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
-        self.picture.setStyleSheet("background: #1E1E1E;")
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setWidget(self.picture)
-        btn_save = QPushButton("Сохранить…")
-        btn_save.clicked.connect(lambda: save())
-        btn_close = QPushButton("Закрыть")
-        btn_close.clicked.connect(lambda: self.close())
-        buttons = QHBoxLayout()
-        buttons.addStretch()
-        buttons.addWidget(btn_save)
-        buttons.addWidget(btn_close)
-        layout = QVBoxLayout(self)
-        layout.addWidget(area, 1)
-        layout.addLayout(buttons)
-        w = min(image.width() + 40, int(avail.width()))
-        h = min(image.height() + 80, int(avail.height()))
-        self.resize(max(w, 400), max(h, 300))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.fit()
-
-    def fit(self):
-        """Картинка уменьшается под окно (но не увеличивается больше исходного размера)."""
-        viewport = self.picture.parentWidget() or self.picture
-        box = viewport.size() - QSize(4, 4)  # чуть меньше окна, чтобы не появлялись полосы прокрутки
-        ratio = self.devicePixelRatioF()
-        pix = QPixmap.fromImage(self.image)
-        if pix.width() > box.width() * ratio or pix.height() > box.height() * ratio:
-            pix = pix.scaled(int(box.width() * ratio), int(box.height() * ratio),
-                             Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        pix.setDevicePixelRatio(ratio)
-        self.picture.setPixmap(pix)
-
-
-def plural(n: int, one: str, few: str, many: str) -> str:
-    """«1 новое сообщение», «3 новых сообщения», «5 новых сообщений»."""
-    if n % 10 == 1 and n % 100 != 11:
-        word = one
-    elif 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
-        word = few
-    else:
-        word = many
-    return f"{n} {word}"
-
-
 class MessageInput(QPlainTextEdit):
     """Поле ввода сообщения: Enter — отправить, Shift+Enter — перенос строки (как в привычных мессенджерах)."""
     submitted = Signal()
@@ -259,8 +203,10 @@ class MainWindow(QMainWindow):
         self.messages.setIconSize(TICK_SIZE)
         self.tick_sent, self.tick_read = tick_icon(False), tick_icon(True)
         self.images: dict[int, QImage | None] = {}  # расшифрованные фото переписки (None — показать нельзя)
+        self.viewer_open = False
         self.messages.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.messages.customContextMenuRequested.connect(self.message_menu)
+        self.messages.itemClicked.connect(self.open_photo_at_click)
         self.messages.itemDoubleClicked.connect(self.download_item)
         self.input = MessageInput(placeholderText="Сообщение… (Enter — отправить, Shift+Enter — новая строка)")
         self.input.setFixedHeight(80)
@@ -721,11 +667,36 @@ class MainWindow(QMainWindow):
         r = item.data(Qt.ItemDataRole.UserRole)
         if not r or not r["file_id"]:
             return
-        image = self.images.get(r["file_id"])
-        if image is not None:  # фото — открыть в окне просмотра, сохранить оттуда
-            ImageViewer(image, r["file_name"], lambda: self.save_file(r), self).exec()
+        if self.images.get(r["file_id"]) is not None:  # фото — открыть в окне просмотра, сохранить оттуда
+            self.open_photo(r)
             return
         self.save_file(r)
+
+    def open_photo_at_click(self, item: QListWidgetItem):
+        """Щелчок по миниатюре фото открывает просмотр (щелчок по подписи над фото — нет)."""
+        thumb = item.data(IMAGE_ROLE)
+        if not thumb:
+            return
+        rect = self.messages.visualItemRect(item)
+        pos = self.messages.viewport().mapFromGlobal(QCursor.pos())
+        if pos.y() >= rect.bottom() - MessageDelegate.thumb_size(thumb).height() - THUMB_PAD:
+            self.open_photo(item.data(Qt.ItemDataRole.UserRole))
+
+    def open_photo(self, r: dict):
+        """Окно просмотра со всеми фото текущей переписки — можно листать стрелками."""
+        if self.viewer_open:
+            return  # двойной щелчок = щелчок + ещё щелчок: второе окно не открываем
+        photos = []
+        for i in range(self.messages.count()):
+            row = self.messages.item(i).data(Qt.ItemDataRole.UserRole)
+            if row and row["file_id"] and self.images.get(row["file_id"]) is not None:
+                photos.append(row)
+        index = next((i for i, p in enumerate(photos) if p["file_id"] == r["file_id"]), 0)
+        self.viewer_open = True
+        try:
+            PhotoViewer(photos, index, lambda row: self.images.get(row["file_id"]), self.save_file, self).exec()
+        finally:
+            self.viewer_open = False
 
     @guard
     def save_file(self, r: dict):
