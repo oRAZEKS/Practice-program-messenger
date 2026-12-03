@@ -4,7 +4,7 @@ import logging
 import sys
 
 from PySide6.QtCore import QEvent, QLibraryInfo, QLocale, QObject, Qt, QTranslator
-from PySide6.QtGui import QColor, QKeySequence, QPalette
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from messenger.admin_windows import AdminPanel
@@ -166,13 +166,23 @@ def configure_app(app: QApplication) -> None:
     if translator.load("qtbase_ru", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
         app.installTranslator(translator)
     app.setStyle("Fusion")
+    # Шрифт: на macOS Qt и так берёт системный San Francisco; в Windows — Segoe UI (Variable на Windows 11),
+    # в Linux — Noto Sans / DejaVu Sans. Сглаживание букв — системное.
+    if sys.platform == "win32":
+        font = QFont()
+        font.setFamilies(["Segoe UI Variable Text", "Segoe UI"])
+        app.setFont(font)
+    elif sys.platform.startswith("linux"):
+        font = QFont()
+        font.setFamilies(["Noto Sans", "DejaVu Sans"])
+        app.setFont(font)
     palette = QPalette()
-    for role, color in ((QPalette.ColorRole.Window, "#F7F7F7"), (QPalette.ColorRole.Base, "#FFFFFF"),
-                        (QPalette.ColorRole.AlternateBase, "#F2F2F2"), (QPalette.ColorRole.Text, "#1F1F1F"),
-                        (QPalette.ColorRole.WindowText, "#1F1F1F"), (QPalette.ColorRole.ButtonText, "#1F1F1F"),
-                        (QPalette.ColorRole.Button, "#E7E6E6"), (QPalette.ColorRole.ToolTipBase, "#FFFFFF"),
+    for role, color in ((QPalette.ColorRole.Window, "#F5F7FA"), (QPalette.ColorRole.Base, "#FFFFFF"),
+                        (QPalette.ColorRole.AlternateBase, "#F6F8FB"), (QPalette.ColorRole.Text, "#1F2937"),
+                        (QPalette.ColorRole.WindowText, "#1F2937"), (QPalette.ColorRole.ButtonText, "#1F2937"),
+                        (QPalette.ColorRole.Button, "#EEF1F5"), (QPalette.ColorRole.ToolTipBase, "#FFFFFF"),
                         (QPalette.ColorRole.ToolTipText, "#1F1F1F"), (QPalette.ColorRole.PlaceholderText, "#8C8C8C"),
-                        (QPalette.ColorRole.Highlight, "#2F5496"), (QPalette.ColorRole.HighlightedText, "#FFFFFF")):
+                        (QPalette.ColorRole.Highlight, "#3767B1"), (QPalette.ColorRole.HighlightedText, "#FFFFFF")):
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
     app.setStyleSheet(STYLE)

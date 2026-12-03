@@ -7,6 +7,8 @@ from PySide6.QtGui import (
     QAction,
     QColor,
     QCursor,
+    QFont,
+    QFontMetrics,
     QIcon,
     QImage,
     QKeyEvent,
@@ -31,7 +33,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QStyledItemDelegate,
-    QStyleOptionViewItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -52,8 +53,12 @@ from security_module.constants import APP_NAME, APP_VERSION, ROLE_RU
 from security_module.extract import is_image_name
 from security_module.module import SecurityError, SecurityModule, SessionExpired
 
-MY_BUBBLE = "#D7F2DF"
+MY_BUBBLE = "#DDF3E4"  # свои сообщения — мягкий мятный
 THEIR_BUBBLE = "#FFFFFF"
+MY_BORDER = "#CBE8D4"
+THEIR_BORDER = "#E3E8E5"
+META_TEXT = "#6B7280"  # кто и когда — мелкий серый
+BODY_TEXT = "#1F2937"  # текст сообщения — тёмно-серый, мягче чистого чёрного
 STAGE_TABS = {"new": "⚠ Новые", "in_work": "🔧 В работе", "closed": "✅ Закрытые"}
 DONE_RU = {"block": "заблокировано", "warn": "отправлено с предупреждением", "log": "записано в журнал"}
 POLL_MS = 3000  # период фонового обновления переписки, мс
@@ -61,9 +66,8 @@ TICK_SENT = "#8A8F98"  # серая галочка — доставлено
 TICK_READ = "#3390EC"  # синие две галочки — прочитано (как в Telegram)
 TICK_SIZE = QSize(20, 14)
 IMAGE_ROLE = Qt.ItemDataRole.UserRole + 1  # миниатюра картинки у сообщения с фото
-MINE_ROLE = Qt.ItemDataRole.UserRole + 2  # своё сообщение (миниатюра прижимается вправо)
+MINE_ROLE = Qt.ItemDataRole.UserRole + 2  # своё сообщение (пузырь справа)
 THUMB_W, THUMB_H = 300, 220  # наибольший размер миниатюры в переписке, точки
-THUMB_PAD = 8
 
 
 def tick_icon(read: bool) -> QIcon:
@@ -97,51 +101,106 @@ def tick_icon(read: bool) -> QIcon:
 
 
 class MessageDelegate(QStyledItemDelegate):
-    """Отрисовка сообщения в переписке.
+    """Сообщение в переписке — «пузырь» со скруглёнными углами, как в современных мессенджерах.
 
-    - У своих сообщений отметка о доставке/прочтении стоит справа вверху, рядом со временем.
-    - Если отправлено фото, под подписью рисуется его миниатюра (у своих — справа, у чужих — слева).
+    - пузырь по ширине текста (не шире 72 % окна): свои — справа, мятные; чужие — слева, белые;
+    - сверху мелким серым шрифтом — кто и когда, у своих в личной переписке — галочки доставки/прочтения;
+    - ниже — текст сообщения обычным шрифтом; у фото — миниатюра со скруглёнными углами.
+    Высота строки считается здесь же (sizeHint), поэтому при изменении ширины окна пузыри перестраиваются.
     """
 
-    def initStyleOption(self, option: QStyleOptionViewItem, index):
-        super().initStyleOption(option, index)
-        if not option.icon.isNull():
-            option.decorationPosition = QStyleOptionViewItem.Position.Right
-            option.decorationAlignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop
+    PAD_X, PAD_Y, GAP, MARGIN, RADIUS = 12, 8, 4, 10, 12
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
 
     @staticmethod
     def thumb_size(pix: QPixmap) -> QSize:
         ratio = pix.devicePixelRatio()
         return QSize(round(pix.width() / ratio), round(pix.height() / ratio))
 
-    def sizeHint(self, option, index):
-        size = super().sizeHint(option, index)
+    def fonts(self) -> tuple[QFont, QFont]:
+        body = QFont(self.view.font())
+        head = QFont(body)
+        if body.pixelSize() > 0:  # размер задан стилем в пикселях (font-size: 14px)
+            head.setPixelSize(max(9, round(body.pixelSize() * 0.85)))
+        else:
+            head.setPointSizeF(max(8.0, body.pointSizeF() * 0.85))
+        return head, body
+
+    def layout(self, rect: QRect, index) -> dict:
+        """Где что рисуется внутри строки списка: пузырь, подпись, галочки, текст, фото."""
+        head_font, body_font = self.fonts()
+        hfm, bfm = QFontMetrics(head_font), QFontMetrics(body_font)
+        header, _, body = (index.data(Qt.ItemDataRole.DisplayRole) or "").partition("\n")
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        tick_w = TICK_SIZE.width() + 4 if isinstance(icon, QIcon) and not icon.isNull() else 0
         pix = index.data(IMAGE_ROLE)
+        thumb = self.thumb_size(pix) if pix else QSize(0, 0)
+        mine = bool(index.data(MINE_ROLE))
+
+        inner_max = max(180, int(rect.width() * 0.72)) - 2 * self.PAD_X
+        header = hfm.elidedText(header, Qt.TextElideMode.ElideRight, inner_max - tick_w)
+        header_w = hfm.horizontalAdvance(header) + tick_w
+        flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignLeft)
+        body_box = bfm.boundingRect(QRect(0, 0, inner_max, 100_000), flags, body) if body else QRect()
+        inner_w = max(header_w, body_box.width(), thumb.width())
+
+        height = self.PAD_Y + hfm.height()
+        if body:
+            height += self.GAP + body_box.height()
         if pix:
-            thumb = self.thumb_size(pix)
-            size.setHeight(size.height() + thumb.height() + THUMB_PAD)
-            size.setWidth(max(size.width(), thumb.width() + 2 * THUMB_PAD))
-        return size
+            height += self.GAP + 2 + thumb.height()
+        height += self.PAD_Y
+        width = inner_w + 2 * self.PAD_X
+        x = rect.right() - self.MARGIN - width + 1 if mine else rect.left() + self.MARGIN
+        bubble = QRect(x, rect.top() + 2, width, height)
+        left, y = x + self.PAD_X, bubble.top() + self.PAD_Y
+        head_rect = QRect(left, y, inner_w, hfm.height())
+        y += hfm.height()
+        body_rect = QRect()
+        if body:
+            body_rect = QRect(left, y + self.GAP, inner_w, body_box.height())
+            y = body_rect.bottom() + 1
+        thumb_rect = QRect()
+        if pix:
+            tx = left + inner_w - thumb.width() if mine else left
+            thumb_rect = QRect(tx, y + self.GAP + 2, thumb.width(), thumb.height())
+        return {"bubble": bubble, "head": head_rect, "header": header, "body": body_rect, "text": body,
+                "thumb": thumb_rect, "pix": pix, "icon": icon if tick_w else None, "mine": mine,
+                "fonts": (head_font, body_font), "flags": flags, "row_h": height + 4}
+
+    def sizeHint(self, option, index):
+        width = self.view.viewport().width()
+        return QSize(width - 2, self.layout(QRect(0, 0, width, 0), index)["row_h"])
 
     def paint(self, painter, option, index):
-        pix = index.data(IMAGE_ROLE)
-        if not pix:
-            super().paint(painter, option, index)
-            return
-        thumb = self.thumb_size(pix)
-        painter.fillRect(option.rect, index.data(Qt.ItemDataRole.BackgroundRole))  # «пузырь» целиком
-        text_opt = QStyleOptionViewItem(option)
-        text_opt.rect = option.rect.adjusted(0, 0, 0, -(thumb.height() + THUMB_PAD))
-        super().paint(painter, text_opt, index)  # подпись: кто, когда, имя файла
-        mine = bool(index.data(MINE_ROLE))
-        left = option.rect.right() - thumb.width() - THUMB_PAD if mine else option.rect.left() + THUMB_PAD
-        target = QRect(left, text_opt.rect.bottom() + 1, thumb.width(), thumb.height())
+        g = self.layout(option.rect, index)
         painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        clip = QPainterPath()
-        clip.addRoundedRect(target.toRectF(), 8, 8)
-        painter.setClipPath(clip)  # скруглённые углы, как у фото в мессенджерах
-        painter.drawPixmap(target, pix)
+        painter.setBrush(QColor(MY_BUBBLE if g["mine"] else THEIR_BUBBLE))
+        painter.setPen(QPen(QColor(MY_BORDER if g["mine"] else THEIR_BORDER), 1))
+        painter.drawRoundedRect(g["bubble"].toRectF().adjusted(0.5, 0.5, -0.5, -0.5), self.RADIUS, self.RADIUS)
+
+        head_font, body_font = g["fonts"]
+        painter.setFont(head_font)
+        painter.setPen(QColor(META_TEXT))
+        painter.drawText(g["head"], int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), g["header"])
+        if g["icon"]:
+            h = g["head"]
+            g["icon"].paint(painter, QRect(h.right() - TICK_SIZE.width() + 1, h.center().y() - TICK_SIZE.height() // 2,
+                                           TICK_SIZE.width(), TICK_SIZE.height()))
+        if g["text"]:
+            painter.setFont(body_font)
+            painter.setPen(QColor(BODY_TEXT))
+            painter.drawText(g["body"], g["flags"], g["text"])
+        if g["pix"]:
+            clip = QPainterPath()
+            clip.addRoundedRect(g["thumb"].toRectF(), 8, 8)
+            painter.setClipPath(clip)  # скруглённые углы, как у фото в мессенджерах
+            painter.drawPixmap(g["thumb"], g["pix"])
         painter.restore()
 
 
@@ -200,6 +259,8 @@ class MainWindow(QMainWindow):
         self.messages.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.messages.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.messages.setItemDelegate(MessageDelegate(self.messages))
+        self.messages.setResizeMode(QListWidget.ResizeMode.Adjust)  # пузыри перестраиваются по ширине окна
+        self.messages.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.messages.setIconSize(TICK_SIZE)
         self.tick_sent, self.tick_read = tick_icon(False), tick_icon(True)
         self.images: dict[int, QImage | None] = {}  # расшифрованные фото переписки (None — показать нельзя)
@@ -501,16 +562,11 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(f"{header}\n{text}" if text else header)
             if tick:
                 item.setIcon(tick)
+            item.setData(MINE_ROLE, mine)
             if thumb:
                 item.setData(IMAGE_ROLE, thumb)
-                item.setData(MINE_ROLE, mine)
             item.setData(Qt.ItemDataRole.UserRole, r)
-            # мягкие цвета, не утомляющие глаза: свои — светло-мятные, чужие — белые на серо-зелёном фоне
-            item.setBackground(QColor(MY_BUBBLE if mine else THEIR_BUBBLE))
-            item.setForeground(QColor("#1F1F1F"))  # тёмный текст на светлом фоне при любой теме системы
-            if mine:
-                item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
-            self.messages.addItem(item)
+            self.messages.addItem(item)  # «пузырь» рисует MessageDelegate
         self.messages.scrollToBottom()
 
     def poll(self):
@@ -680,7 +736,8 @@ class MainWindow(QMainWindow):
             return
         rect = self.messages.visualItemRect(item)
         pos = self.messages.viewport().mapFromGlobal(QCursor.pos())
-        if pos.y() >= rect.bottom() - MessageDelegate.thumb_size(thumb).height() - THUMB_PAD:
+        index = self.messages.indexFromItem(item)
+        if self.messages.itemDelegate().layout(rect, index)["thumb"].contains(pos):
             self.open_photo(item.data(Qt.ItemDataRole.UserRole))
 
     def open_photo(self, r: dict):
