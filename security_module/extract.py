@@ -19,6 +19,15 @@ def extension(name: str) -> str:
     return "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
 
 
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
+PREVIEW_MAX_BYTES = 10 * 1024 * 1024  # больше — показываем как обычный файл, без миниатюры
+
+
+def is_image_name(name: str) -> bool:
+    """Картинка ли это по расширению — такие файлы показываются в переписке миниатюрой."""
+    return extension(name) in IMAGE_EXT
+
+
 def is_encrypted_zip(data: bytes) -> bool:
     """Архив с паролем нельзя проверить, поэтому он запрещается."""
     try:

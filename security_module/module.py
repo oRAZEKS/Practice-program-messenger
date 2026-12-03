@@ -28,7 +28,7 @@ from security_module.constants import (
     SETTING_LIMITS,
     STATUS_MOVES,
 )
-from security_module.extract import check_file
+from security_module.extract import PREVIEW_MAX_BYTES, check_file, is_image_name
 from security_module.passwords import hash_password, password_problem, verify_password
 from security_module.repo import Repo
 from security_module.reports import build_docx, build_xlsx
@@ -79,6 +79,7 @@ class SecurityModule:
         self.user: dict | None = None
         self.session_id: int | None = None
         self.workstation = platform.node() or "unknown"  # имя компьютера для журнала
+        self.previewed: set[int] = set()  # картинки, просмотр которых уже записан в журнал за этот сеанс
 
     # ================================================================== аутентификация и сессия
     def login(self, login: str, password: str) -> dict:
@@ -107,6 +108,7 @@ class SecurityModule:
         self.repo.reset_attempts(user["id"])
         self.session_id = self.repo.start_session(user["id"], self.workstation)
         self.repo.log_auth(user["login"], self.workstation, True)
+        self.previewed.clear()
         self.repo.audit(user["id"], "login_success", workstation=self.workstation)
         self.user = self.repo.user_by_id(user["id"])
         return self.user
@@ -151,6 +153,7 @@ class SecurityModule:
             self.repo.end_session(self.user["id"], reason)
             self.repo.audit(self.user["id"], "logout")
         self.user, self.session_id = None, None
+        self.previewed.clear()
 
     def ensure_session(self, touch: bool = True) -> None:
         """Проверяет, что сессия активна (не истекла, не завершена администратором, пользователь не заблокирован).
@@ -328,6 +331,27 @@ class SecurityModule:
             raise AccessDenied("Файл недоступен")
         self.repo.audit(user["id"], "file_downloaded", file=file_id)
         return res
+
+    def preview_image(self, file_id: int, name: str, size: int) -> bytes | None:
+        """Содержимое картинки для миниатюры в переписке (None — не картинка или слишком большая).
+
+        Те же проверки, что при скачивании: право msg.read, участие в переписке, контрольная сумма.
+        Фоновое обновление окна сессию не продлевает; в журнал пишется первый просмотр файла за сеанс.
+        """
+        if not is_image_name(name) or size > PREVIEW_MAX_BYTES:
+            return None
+        user = self.require("msg.read", touch=False)
+        try:
+            res = self.repo.file_data(file_id, user["id"])
+        except ValueError:
+            self.repo.audit(user["id"], "integrity_error", file=file_id)
+            raise SecurityError("Нарушена целостность файла: он был изменён в хранилище")
+        if not res:
+            raise AccessDenied("Файл недоступен")
+        if file_id not in self.previewed:
+            self.previewed.add(file_id)
+            self.repo.audit(user["id"], "file_previewed", file=file_id)
+        return res[1]
 
     def complain(self, message_id: int) -> int:
         """Жалоба сотрудника на подозрительное сообщение (фиксируется как нарушение отправителя)."""

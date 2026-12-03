@@ -2,10 +2,22 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QKeyEvent, QKeySequence, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QIcon,
+    QImage,
+    QKeyEvent,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -17,6 +29,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -36,7 +49,8 @@ from messenger.security_windows import (
     violation_cells,
 )
 from security_module.constants import APP_NAME, APP_VERSION, ROLE_RU
-from security_module.module import SecurityModule
+from security_module.extract import is_image_name
+from security_module.module import SecurityError, SecurityModule, SessionExpired
 
 MY_BUBBLE = "#D7F2DF"
 THEIR_BUBBLE = "#FFFFFF"
@@ -46,6 +60,10 @@ POLL_MS = 3000  # период фонового обновления переп�
 TICK_SENT = "#8A8F98"  # серая галочка — доставлено
 TICK_READ = "#3390EC"  # синие две галочки — прочитано (как в Telegram)
 TICK_SIZE = QSize(20, 14)
+IMAGE_ROLE = Qt.ItemDataRole.UserRole + 1  # миниатюра картинки у сообщения с фото
+MINE_ROLE = Qt.ItemDataRole.UserRole + 2  # своё сообщение (миниатюра прижимается вправо)
+THUMB_W, THUMB_H = 300, 220  # наибольший размер миниатюры в переписке, точки
+THUMB_PAD = 8
 
 
 def tick_icon(read: bool) -> QIcon:
@@ -79,13 +97,97 @@ def tick_icon(read: bool) -> QIcon:
 
 
 class MessageDelegate(QStyledItemDelegate):
-    """У своих сообщений отметка о доставке/прочтении стоит справа вверху, рядом со временем."""
+    """Отрисовка сообщения в переписке.
+
+    - У своих сообщений отметка о доставке/прочтении стоит справа вверху, рядом со временем.
+    - Если отправлено фото, под подписью рисуется его миниатюра (у своих — справа, у чужих — слева).
+    """
 
     def initStyleOption(self, option: QStyleOptionViewItem, index):
         super().initStyleOption(option, index)
         if not option.icon.isNull():
             option.decorationPosition = QStyleOptionViewItem.Position.Right
             option.decorationAlignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop
+
+    @staticmethod
+    def thumb_size(pix: QPixmap) -> QSize:
+        ratio = pix.devicePixelRatio()
+        return QSize(round(pix.width() / ratio), round(pix.height() / ratio))
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        pix = index.data(IMAGE_ROLE)
+        if pix:
+            thumb = self.thumb_size(pix)
+            size.setHeight(size.height() + thumb.height() + THUMB_PAD)
+            size.setWidth(max(size.width(), thumb.width() + 2 * THUMB_PAD))
+        return size
+
+    def paint(self, painter, option, index):
+        pix = index.data(IMAGE_ROLE)
+        if not pix:
+            super().paint(painter, option, index)
+            return
+        thumb = self.thumb_size(pix)
+        painter.fillRect(option.rect, index.data(Qt.ItemDataRole.BackgroundRole))  # «пузырь» целиком
+        text_opt = QStyleOptionViewItem(option)
+        text_opt.rect = option.rect.adjusted(0, 0, 0, -(thumb.height() + THUMB_PAD))
+        super().paint(painter, text_opt, index)  # подпись: кто, когда, имя файла
+        mine = bool(index.data(MINE_ROLE))
+        left = option.rect.right() - thumb.width() - THUMB_PAD if mine else option.rect.left() + THUMB_PAD
+        target = QRect(left, text_opt.rect.bottom() + 1, thumb.width(), thumb.height())
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        clip = QPainterPath()
+        clip.addRoundedRect(target.toRectF(), 8, 8)
+        painter.setClipPath(clip)  # скруглённые углы, как у фото в мессенджерах
+        painter.drawPixmap(target, pix)
+        painter.restore()
+
+
+class ImageViewer(QDialog):
+    """Просмотр фото из переписки в отдельном окне: картинка по размеру окна и кнопка «Сохранить…»."""
+
+    def __init__(self, image: QImage, name: str, save, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(name)
+        self.image = image
+        avail = parent.screen().availableGeometry().size() * 0.85 if parent else QSize(1200, 800)
+        self.picture = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+        self.picture.setStyleSheet("background: #1E1E1E;")
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setWidget(self.picture)
+        btn_save = QPushButton("Сохранить…")
+        btn_save.clicked.connect(lambda: save())
+        btn_close = QPushButton("Закрыть")
+        btn_close.clicked.connect(lambda: self.close())
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(btn_save)
+        buttons.addWidget(btn_close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(area, 1)
+        layout.addLayout(buttons)
+        w = min(image.width() + 40, int(avail.width()))
+        h = min(image.height() + 80, int(avail.height()))
+        self.resize(max(w, 400), max(h, 300))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def fit(self):
+        """Картинка уменьшается под окно (но не увеличивается больше исходного размера)."""
+        viewport = self.picture.parentWidget() or self.picture
+        box = viewport.size() - QSize(4, 4)  # чуть меньше окна, чтобы не появлялись полосы прокрутки
+        ratio = self.devicePixelRatioF()
+        pix = QPixmap.fromImage(self.image)
+        if pix.width() > box.width() * ratio or pix.height() > box.height() * ratio:
+            pix = pix.scaled(int(box.width() * ratio), int(box.height() * ratio),
+                             Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        pix.setDevicePixelRatio(ratio)
+        self.picture.setPixmap(pix)
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -156,6 +258,7 @@ class MainWindow(QMainWindow):
         self.messages.setItemDelegate(MessageDelegate(self.messages))
         self.messages.setIconSize(TICK_SIZE)
         self.tick_sent, self.tick_read = tick_icon(False), tick_icon(True)
+        self.images: dict[int, QImage | None] = {}  # расшифрованные фото переписки (None — показать нельзя)
         self.messages.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.messages.customContextMenuRequested.connect(self.message_menu)
         self.messages.itemDoubleClicked.connect(self.download_item)
@@ -432,9 +535,15 @@ class MainWindow(QMainWindow):
         for r in rows:
             mine = r["sender_id"] == me
             text = r["text"]
+            thumb = None
             if r["file_id"]:
                 size = f"{(r['size_bytes'] or 0) / 1024:.1f} КБ"
-                text = f"📎 {r['file_name']} ({size}) — двойной щелчок, чтобы скачать"
+                image = self.image_for(r)
+                if image is not None:
+                    thumb = self.thumbnail(image)
+                    text = f"🖼 {r['file_name']} ({size}) — двойной щелчок, чтобы открыть"
+                else:
+                    text = f"📎 {r['file_name']} ({size}) — двойной щелчок, чтобы скачать"
                 if r["check_status"] == "unchecked":
                     text += "\n⚠ содержимое не проверено"
             mark = "  ⚠ отправлено с предупреждением" if r["dlp_status"] == "warned" else ""
@@ -445,6 +554,9 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(f"{'Вы' if mine else r['sender']} · {fmt(r['created_at'])}{mark}\n{text}")
             if tick:
                 item.setIcon(tick)
+            if thumb:
+                item.setData(IMAGE_ROLE, thumb)
+                item.setData(MINE_ROLE, mine)
             item.setData(Qt.ItemDataRole.UserRole, r)
             # мягкие цвета, не утомляющие глаза: свои — светло-мятные, чужие — белые на серо-зелёном фоне
             item.setBackground(QColor(MY_BUBBLE if mine else THEIR_BUBBLE))
@@ -565,7 +677,7 @@ class MainWindow(QMainWindow):
         r = item.data(Qt.ItemDataRole.UserRole)
         menu = QMenu(self)
         if r["file_id"]:
-            menu.addAction("Скачать файл…", lambda: self.download_item(item))
+            menu.addAction("Скачать файл…", lambda: self.save_file(r))
         if self.module.has("complaint.create") and r["sender_id"] != self.module.user["id"]:
             menu.addAction("🚩 Пожаловаться в отдел ИБ", lambda: self.complain(r["id"]))
         menu.addAction("Копировать текст", lambda: self._copy(r["text"]))
@@ -576,11 +688,47 @@ class MainWindow(QMainWindow):
 
         QApplication.clipboard().setText(text)
 
+    def image_for(self, r: dict) -> QImage | None:
+        """Расшифрованное фото сообщения (один раз за сеанс окна); None — не фото, большое или недоступно."""
+        fid = r["file_id"]
+        if fid not in self.images:
+            image = None
+            if is_image_name(r["file_name"] or ""):
+                try:
+                    data = self.module.preview_image(fid, r["file_name"], r["size_bytes"] or 0)
+                except SessionExpired:
+                    raise
+                except SecurityError:
+                    data = None  # нет доступа или нарушена целостность — показываем как обычный файл
+                if data:
+                    loaded = QImage.fromData(data)
+                    image = None if loaded.isNull() else loaded
+            self.images[fid] = image
+        return self.images[fid]
+
+    def thumbnail(self, image: QImage) -> QPixmap:
+        ratio = self.messages.devicePixelRatioF()
+        scaled = image
+        if image.width() > THUMB_W * ratio or image.height() > THUMB_H * ratio:
+            scaled = image.scaled(int(THUMB_W * ratio), int(THUMB_H * ratio),
+                                  Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        pix = QPixmap.fromImage(scaled)
+        pix.setDevicePixelRatio(ratio)
+        return pix
+
     @guard
     def download_item(self, item: QListWidgetItem):
         r = item.data(Qt.ItemDataRole.UserRole)
         if not r or not r["file_id"]:
             return
+        image = self.images.get(r["file_id"])
+        if image is not None:  # фото — открыть в окне просмотра, сохранить оттуда
+            ImageViewer(image, r["file_name"], lambda: self.save_file(r), self).exec()
+            return
+        self.save_file(r)
+
+    @guard
+    def save_file(self, r: dict):
         name, data = self.module.download_file(r["file_id"])
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить файл", name)
         if path:

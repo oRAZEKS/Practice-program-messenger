@@ -67,6 +67,7 @@ EVENT_RU = {
     "file_sent": "Отправка файла",
     "file_rejected": "Файл отклонён",
     "file_downloaded": "Скачивание файла",
+    "file_previewed": "Просмотр изображения в переписке",
     "integrity_error": "Нарушение целостности",
     "dlp_violation": "Нарушение DLP",
     "complaint": "Жалоба",

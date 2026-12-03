@@ -148,6 +148,11 @@ def test_file_checks():
     assert broken.allowed and not broken.checked
 
 
+def test_image_names():
+    assert extract.is_image_name("photo.JPG") and extract.is_image_name("скрин.png")
+    assert not extract.is_image_name("report.pdf") and not extract.is_image_name("png")
+
+
 def test_encrypted_zip_flag():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
