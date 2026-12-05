@@ -178,19 +178,19 @@ class DashboardPage(QWidget):
         # друг на друга; на экранах Retina matplotlib сам рисует с удвоенной плотностью пикселей.
         self.figure = Figure(facecolor=BG, dpi=DPI)
         self.canvas = Canvas(self.figure)
-        self.scroll = QScrollArea()
-        self.scroll.setWidget(self.canvas)
-        self.scroll.setWidgetResizable(False)
-        self.scroll.setStyleSheet(f"QScrollArea {{ background: {BG}; border: none; }}")
-        self.scroll.viewport().setStyleSheet(f"background: {BG};")
-        smooth_scrolling(self.scroll)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidget(self.canvas)
+        self.scroll_area.setWidgetResizable(False)
+        self.scroll_area.setStyleSheet(f"QScrollArea {{ background: {BG}; border: none; }}")
+        self.scroll_area.viewport().setStyleSheet(f"background: {BG};")
+        smooth_scrolling(self.scroll_area)
         self.last_scroll = 0.0
         self.pending = False  # отложенное автообновление уже запланировано
-        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.note_scroll())
+        self.scroll_area.verticalScrollBar().valueChanged.connect(lambda _: self.note_scroll())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.addLayout(bar)
-        layout.addWidget(self.scroll, 1)
+        layout.addWidget(self.scroll_area, 1)
 
         self.auto = QTimer(self)
         self.auto.timeout.connect(lambda: self.auto_reload())
@@ -256,7 +256,7 @@ class DashboardPage(QWidget):
 
     def fit_canvas(self):
         """Ширина холста — по ширине окна, высота — сколько нужно раскладке (лишнее прокручивается)."""
-        width = max(700, self.scroll.viewport().width())
+        width = max(700, self.scroll_area.viewport().width())
         height = int(layout_height(width / DPI) * DPI)
         if (self.canvas.width(), self.canvas.height()) != (width, height):
             self.canvas.setFixedSize(width, height)
