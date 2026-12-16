@@ -1,5 +1,7 @@
 """Личный кабинет пользователя, смена пароля, сообщение об инциденте."""
 
+import html
+
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -35,7 +37,7 @@ class ProfileDialog(QDialog):
 
         info = QGroupBox("Учётная запись")
         form = QFormLayout(info)
-        form.addRow("ФИО:", QLabel(f"<b>{u['full_name']}</b>"))
+        form.addRow("ФИО:", QLabel(f"<b>{html.escape(u['full_name'])}</b>"))
         form.addRow("Логин:", QLabel(u["login"]))
         form.addRow("Роль:", QLabel(ROLE_RU[u["role"]]))
         form.addRow("Зарегистрирован:", QLabel(fmt(u["created_at"])))

@@ -54,6 +54,10 @@ class ValidationError(SecurityError):
     pass
 
 
+# Символы разметки запрещены в названиях, которые показываются в заголовках и уведомлениях:
+# так строка «<img src=...>» не будет истолкована окном Qt как HTML (аналог XSS в веб-приложениях)
+MARKUP_CHARS = set("<>")
+
 # Шаги графиков панели «Статистика» и их длина в секундах (месяц — в среднем)
 BUCKET_SECONDS = {"minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30.44 * 86400}
 MAX_POINTS = 1500
@@ -453,6 +457,8 @@ class SecurityModule:
         title = title.strip().lstrip("#")
         if not title or len(title) > 100:
             raise ValidationError("Название группы: от 1 до 100 символов")
+        if MARKUP_CHARS & set(title):
+            raise ValidationError("Название группы не может содержать символы < и >")
         if self.repo.group_by_title(title):
             raise ValidationError("Группа с таким названием уже существует")
         gid = self.repo.create_group(title, user["id"])
@@ -508,6 +514,8 @@ class SecurityModule:
         user = self.require("dlp.manage")
         if not name.strip() or len(name) > 100:
             raise ValidationError("Название правила: от 1 до 100 символов")
+        if MARKUP_CHARS & set(name):
+            raise ValidationError("Название правила не может содержать символы < и >")
         error = dlp.validate_pattern(pattern, is_regex)
         if error:
             raise ValidationError(error)

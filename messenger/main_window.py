@@ -250,6 +250,7 @@ class MainWindow(QMainWindow):
 
         # ---- правая панель: переписка и поле ввода
         self.header = QLabel("Выберите собеседника слева")
+        self.header.setTextFormat(Qt.TextFormat.PlainText)  # имя собеседника или группы — не HTML
         self.header.setProperty("title", True)
         self.messages = QListWidget()
         self.messages.setObjectName("chat")  # мягкий серо-зелёный фон переписки (стиль — в common.STYLE)

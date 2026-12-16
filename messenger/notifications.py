@@ -101,8 +101,10 @@ class Toast(QWidget):
             f"background: {color}; color: white; border-radius: 16px; font-size: 15px; font-weight: bold;"
         )
         head = QLabel(title)
+        head.setTextFormat(Qt.TextFormat.PlainText)  # заголовок и текст уведомления — не HTML
         head.setStyleSheet(f"font-weight: bold; font-size: 13px; color: {theme.color('toast_title')};")
         body = QLabel(text)
+        body.setTextFormat(Qt.TextFormat.PlainText)
         body.setWordWrap(True)
         body.setStyleSheet(f"color: {theme.color('toast_text')}; font-size: 12px;")
         close = QPushButton("✕")
